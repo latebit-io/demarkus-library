@@ -249,6 +249,13 @@ func (c *cdp) waitFor(t *testing.T, cond string) {
 	t.Fatalf("timed out waiting for %s (at %v)", cond, c.eval(t, "location.pathname"))
 }
 
+// emulateScheme sets the OS color-scheme preference the page sees.
+func (c *cdp) emulateScheme(t *testing.T, scheme string) {
+	t.Helper()
+	c.call(t, "Emulation.setEmulatedMedia", map[string]any{
+		"features": []map[string]string{{"name": "prefers-color-scheme", "value": scheme}}})
+}
+
 func (c *cdp) navigate(t *testing.T, url string) {
 	t.Helper()
 	c.call(t, "Page.navigate", map[string]any{"url": url})

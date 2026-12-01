@@ -3,7 +3,11 @@
 package web
 
 import (
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/labstack/echo/v5"
 
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
 )
@@ -41,5 +45,50 @@ func TestBrowserDiagramPopout(t *testing.T) {
 		!document.querySelector('main').inert &&
 		document.activeElement === document.querySelector('button.diagram-pop')`) != true {
 		t.Fatal("closing did not park the diagram home at fit and restore focus")
+	}
+}
+
+// A boosted swap into a world whose stylesheet forces dark lands before that
+// sheet loads (it rides in the body), so the diagram must wait for it (#126).
+// The sheet is served late to make that order certain.
+func TestBrowserDiagramFollowsWorldScheme(t *testing.T) {
+	const diagram = `<pre><code class="language-mermaid">graph TD; A-->B;</code></pre>`
+	svc := &fakeReading{
+		docs: map[string]domain.Document{
+			"/a.md": {Title: "A", Path: "/a.md", HTML: diagram + `<p><a href="mark://dark.io/d.md">dark</a></p>`},
+			"/d.md": {Title: "D", Path: "/d.md", HTML: diagram},
+		},
+		raws: map[string]domain.RawDocument{
+			WorldBrandDoc: {Body: "# Branding\n\nDark.\n\n```yaml\nname: Dark\n```\n"},
+			WorldBrandCSS: {Body: "# Stylesheet\n\nForced.\n\n```css\n:root { color-scheme: only dark; }\n```\n"},
+		},
+		rawsWorld: "dark.io",
+	}
+	app, _ := inWorldApp(t, svc)
+	app.Pre(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			if strings.HasSuffix(c.Request().URL.Path, "/dark.io/site.css") {
+				time.Sleep(300 * time.Millisecond)
+			}
+			return next(c)
+		}
+	})
+	srv := browserServer(t, app)
+	b := launchBrowser(t)
+	b.emulateScheme(t, "light")
+
+	// Mermaid's dark theme fills nodes dark; "neutral" fills them light.
+	const fill = `getComputedStyle(document.querySelector(".pane.focused pre.mermaid svg .node rect")).fill`
+	const darkFill = `(([r, g, b]) => r + g + b < 384)(` + fill + `.match(/\d+/g).map(Number))`
+	b.navigate(t, srv.URL+"/t/w.io/d/a.md")
+	b.waitFor(t, fill)
+	if b.eval(t, darkFill) != false {
+		t.Fatalf("light room drew a dark diagram: node fill %v", b.eval(t, fill))
+	}
+	x, y := b.centre(t, `.pane.focused .doc-body a[href^="/t/"]`)
+	b.click(t, x, y)
+	b.waitFor(t, `location.pathname.endsWith("/d.md") && `+fill)
+	if b.eval(t, darkFill) != true {
+		t.Errorf("node fill = %v, want mermaid's dark theme", b.eval(t, fill))
 	}
 }
