@@ -54,20 +54,46 @@
   }
 
   // --- mermaid -----------------------------------------------------------
-  // The markdown adapter renders ```mermaid fences as
-  // <pre><code class="language-mermaid">…</code></pre>. Swap each into a
-  // <pre class="mermaid"> holding the raw source and let mermaid.run()
-  // replace it with the SVG. On render failure mermaid leaves an error
-  // bomb — keep the original block instead by restoring it.
+  // The color-scheme used at el, read through light-dark() so a theme's
+  // `only dark` counts, not just the OS preference (#126).
+  function isDarkAt(el) {
+    var probe = document.createElement("i");
+    probe.style.color = "light-dark(#000, #fff)";
+    probe.style.forcedColorAdjust = "none"; // high contrast would repaint it
+    el.appendChild(probe);
+    var dark = getComputedStyle(probe).color === "rgb(255, 255, 255)";
+    probe.remove();
+    return dark;
+  }
+
+  // A world's stylesheet rides in the swapped body and may still be loading
+  // when diagrams pick a theme. The timeout covers a sheet that already failed.
+  function stylesSettled() {
+    var pending = Array.prototype.filter.call(
+      document.querySelectorAll('link[rel="stylesheet"]'), function (link) { return !link.sheet; });
+    if (!pending.length) return Promise.resolve();
+    return Promise.race([
+      Promise.all(pending.map(function (link) {
+        return new Promise(function (done) {
+          link.addEventListener("load", done, { once: true });
+          link.addEventListener("error", done, { once: true });
+        });
+      })),
+      new Promise(function (done) { setTimeout(done, 3000); }),
+    ]);
+  }
+
+  // Swap each ```mermaid block for a <pre class="mermaid"> of its source for
+  // mermaid.run(); a block that fails to parse is restored as readable source.
   function renderMermaid(root) {
     var blocks = root.querySelectorAll("pre > code.language-mermaid");
     if (!blocks.length) return;
-    loadScript("/static/vendor/mermaid.min.js").then(function () {
+    Promise.all([loadScript("/static/vendor/mermaid.min.js"), stylesSettled()]).then(function () {
       window.mermaid.initialize({
         startOnLoad: false,
         securityLevel: "strict",
         // "neutral" is mermaid's greyscale theme: diagrams print in the room's ink.
-        theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "neutral",
+        theme: isDarkAt(blocks[0].parentElement.parentElement || document.body) ? "dark" : "neutral",
       });
       var targets = [];
       blocks.forEach(function (code) {
