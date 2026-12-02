@@ -33,8 +33,7 @@
   </div>
 </section>{{end}}{{end}}
 
-{{define "canvas"}}<!doctype html>
-<html lang="en">
+{{define "canvas"}}{{template "html-open"}}
 {{template "head" .}}
 <!-- The trail canvas (ADR 0005): the whole spatial state renders from the
      URL; every link already carries its post-click trail, so hx-boost'd

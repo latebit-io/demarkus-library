@@ -41,6 +41,10 @@
   --halftone: radial-gradient(color-mix(in srgb, var(--ink) 42%, transparent) .75px, transparent 1.15px) 0 0 / 4px 4px;
   --scrim: var(--halftone), color-mix(in srgb, var(--paper) 45%, transparent); /* behind every overlay */
 }
+/* The nav switch (scheme.go). :root's weight, so a theme setting color-scheme
+   itself, linked later, still wins. */
+[data-scheme="light"] { color-scheme: light; }
+[data-scheme="dark"] { color-scheme: dark; }
 body { margin: 0 auto; padding: 1.5rem 1.25rem 4rem;
        max-width: calc(60ch + var(--gutter) + var(--margin-w));
        background: var(--paper); color: var(--ink);
@@ -49,7 +53,10 @@ body { margin: 0 auto; padding: 1.5rem 1.25rem 4rem;
        -webkit-font-smoothing: antialiased; }
 ::selection { background: color-mix(in srgb, var(--ink) 20%, transparent); }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 2px; }
-nav { display: flex; gap: .6rem; align-items: baseline; margin-bottom: 2rem;
+/* Doors that do not fit wrap to a second row, flush right like the first,
+   rather than running off a narrow screen. */
+nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem .6rem;
+      align-items: baseline; margin-bottom: 2rem;
       padding-bottom: .7rem; border-bottom: 1px solid var(--rule); }
 nav a.brand { font-weight: 600; text-decoration: none; white-space: nowrap; color: inherit;
               letter-spacing: -.005em; margin-right: .4rem; }
@@ -62,6 +69,17 @@ button.signout { font: inherit; font-size: .8rem; padding: .25rem .65rem;
       border: 1px solid var(--rule); border-radius: 3px; background: transparent;
       color: inherit; cursor: pointer; white-space: nowrap; }
 button.signout:hover { border-color: var(--ink); }
+nav form.scheme { display: flex; }
+nav form.scheme[hidden] { display: none; }
+form.scheme button { font: .82rem var(--font-ui); padding: .2rem .5rem; cursor: pointer;
+      border: 1px solid var(--rule); background: transparent; color: var(--muted);
+      white-space: nowrap; }
+form.scheme button + button { border-left: 0; }
+form.scheme button:first-of-type { border-radius: 3px 0 0 3px; }
+form.scheme button:last-of-type { border-radius: 0 3px 3px 0; }
+form.scheme button:hover { color: var(--ink); }
+form.scheme button[aria-pressed="true"] { color: var(--ink); background: var(--wash); }
+@media (max-width: 640px) { .scheme-word { display: none; } }
 
 /* ── The pane: body column + margin ─────────────────────────────── */
 .doc-pane { display: grid; grid-template-columns: minmax(0, 60ch) var(--margin-w);

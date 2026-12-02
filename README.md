@@ -168,7 +168,7 @@ required; startup fails loudly on a missing one.
 | `DEMARKUS_SESSION_TTL` | `720h` | absolute session lifetime |
 | `DEMARKUS_SESSION_KEY` | — | base64 of 32 bytes sealing the session cookie; every replica needs the same one. Unset mints a per-process key: sessions end at restart |
 | `DEMARKUS_FORWARD_READER_IP` | `false` | send the reader's IP (`X-Real-IP`, verbatim) as `X-Forwarded-For` on token exchange, refresh and revoke; only behind a proxy that overwrites `X-Real-IP` |
-| `DEMARKUS_COOKIE_SECURE` | `true` | Secure flag on the session cookie (`false` only for localhost dev) |
+| `DEMARKUS_COOKIE_SECURE` | `true` | Secure flag on the session, CSRF and color-scheme cookies, in every transport (`false` only for plain-HTTP dev; otherwise the browser drops them) |
 
 `DEMARKUS_BROKER_INTERNAL_URL` sends discovery, token, revocation and MCP
 calls for the broker's public hosts (the broker URL host and the advertised

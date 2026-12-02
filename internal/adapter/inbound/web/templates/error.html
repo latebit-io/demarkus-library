@@ -1,8 +1,7 @@
 {{/* The read path's error page (ADR 0003: the room answers in HTML, never
      JSON). Deliberately chrome-free — no nav, palette or librarian door: a
      dead-end needs to say what happened and offer the way back, nothing more. */}}
-{{define "error"}}<!doctype html>
-<html lang="en">
+{{define "error"}}{{template "html-open"}}
 {{template "head" .}}
 <body class="error-page">
   <main id="main">

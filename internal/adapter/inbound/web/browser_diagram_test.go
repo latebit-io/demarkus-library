@@ -23,6 +23,7 @@ func TestBrowserDiagramPopout(t *testing.T) {
 	}
 	srv := browserServer(t, readingApp(t, svc))
 	b := launchBrowser(t)
+	b.emulateScheme(t, "light")
 	b.navigate(t, srv.URL+"/t/w.io/d/d.md")
 	b.waitFor(t, `document.querySelector('pre.mermaid > svg.diagram') && document.querySelector('pre.mermaid > button.diagram-pop')`)
 
@@ -46,6 +47,31 @@ func TestBrowserDiagramPopout(t *testing.T) {
 		document.activeElement === document.querySelector('button.diagram-pop')`) != true {
 		t.Fatal("closing did not park the diagram home at fit and restore focus")
 	}
+
+	// The OS turns dark while the diagram is out: it comes home, re-themes,
+	// and the keyboard stays on its popout button.
+	b.eval(t, `document.querySelector('button.diagram-pop').click()`)
+	b.waitFor(t, `!document.querySelector('#diagram-overlay').hidden`)
+	b.emulateScheme(t, "dark")
+	b.eval(t, `new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`) // the change event lands
+	b.key(t, "Escape")
+	b.waitFor(t, `document.querySelector('pre.mermaid').dataset.theme === 'dark' &&
+		document.querySelector('pre.mermaid > svg.diagram') &&
+		document.activeElement === document.querySelector('pre.mermaid button.diagram-pop')`)
+}
+
+// Mermaid's dark theme fills nodes dark; "neutral" fills them light.
+const (
+	mermaidFill     = `getComputedStyle(document.querySelector(".pane.focused pre.mermaid svg .node rect")).fill`
+	mermaidDarkFill = `(([r, g, b]) => r + g + b < 384)(` + mermaidFill + `.match(/\d+/g).map(Number))`
+)
+
+// forcedDarkWorld brands dark.io with a stylesheet that forces dark.
+func forcedDarkWorld() map[string]domain.RawDocument {
+	return map[string]domain.RawDocument{
+		WorldBrandDoc: {Body: "# Branding\n\nDark.\n\n```yaml\nname: Dark\n```\n"},
+		WorldBrandCSS: {Body: "# Stylesheet\n\nForced.\n\n```css\n:root { color-scheme: only dark; }\n```\n"},
+	}
 }
 
 // A boosted swap into a world whose stylesheet forces dark lands before that
@@ -58,10 +84,7 @@ func TestBrowserDiagramFollowsWorldScheme(t *testing.T) {
 			"/a.md": {Title: "A", Path: "/a.md", HTML: diagram + `<p><a href="mark://dark.io/d.md">dark</a></p>`},
 			"/d.md": {Title: "D", Path: "/d.md", HTML: diagram},
 		},
-		raws: map[string]domain.RawDocument{
-			WorldBrandDoc: {Body: "# Branding\n\nDark.\n\n```yaml\nname: Dark\n```\n"},
-			WorldBrandCSS: {Body: "# Stylesheet\n\nForced.\n\n```css\n:root { color-scheme: only dark; }\n```\n"},
-		},
+		raws:      forcedDarkWorld(),
 		rawsWorld: "dark.io",
 	}
 	app, _ := inWorldApp(t, svc)
@@ -77,9 +100,7 @@ func TestBrowserDiagramFollowsWorldScheme(t *testing.T) {
 	b := launchBrowser(t)
 	b.emulateScheme(t, "light")
 
-	// Mermaid's dark theme fills nodes dark; "neutral" fills them light.
-	const fill = `getComputedStyle(document.querySelector(".pane.focused pre.mermaid svg .node rect")).fill`
-	const darkFill = `(([r, g, b]) => r + g + b < 384)(` + fill + `.match(/\d+/g).map(Number))`
+	const fill, darkFill = mermaidFill, mermaidDarkFill
 	b.navigate(t, srv.URL+"/t/w.io/d/a.md")
 	b.waitFor(t, fill)
 	if b.eval(t, darkFill) != false {

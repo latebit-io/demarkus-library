@@ -54,10 +54,8 @@
     <!-- Search affordance: a real link to the catalog page (works with JS off);
          islands.js intercepts the click to open the ⌃K palette overlay instead. -->
     <a class="nav-search nav-key" href="/search" title="Search (⌃K)" hx-boost="false">Search <kbd>⌃K</kbd></a>
-    {{- /* The pull-up overlays, advertised with their hotkeys — the keys used
-           to be named only inside the overlay, so nothing said how to open one.
-           Real permalinks: islands.js intercepts the click on the canvas (where
-           the overlay exists) and they navigate with JS off. */ -}}
+    {{- /* The overlays, named with their hotkeys so the keys are discoverable.
+           Real permalinks: islands.js opens the overlay on the canvas instead. */ -}}
     {{- if .OverlayGraphURL }}
     <a class="nav-key graph-open" href="{{ .OverlayGraphURL }}" title="Reference graph, {{ .OverlayGraphDegree }} linked (g)" hx-boost="false">Graph <kbd>g</kbd> <span class="degree">{{ .OverlayGraphDegree }}</span></a>
     {{- end }}
@@ -73,6 +71,16 @@
          arrives with the reader's context (Phase 4). -->
     <a class="nav-key nav-librarian" href="{{ .LibrarianURL }}" title="Ask {{ librarian }} (a)">{{ librarian }} <kbd>a</kbd></a>
     {{- end }}
+    {{- /* The reader's scheme (scheme.go): a plain form with JS off; htmx posts
+           it in place, and islands.js repaints and hides it under a forcing theme. */}}
+    {{- $scheme := scheme }}
+    {{- /* replace: the last click is the one saved, as it is the one shown. */}}
+    <form class="scheme" method="post" action="/scheme" hx-post="/scheme" hx-swap="none" hx-sync="this:replace" role="group" aria-label="Color scheme">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button type="submit" name="scheme" value="auto" title="Follow the system" aria-pressed="{{ eq $scheme "auto" }}" aria-label="auto">◐<span class="scheme-word"> auto</span></button>
+      <button type="submit" name="scheme" value="light" title="Light" aria-pressed="{{ eq $scheme "light" }}" aria-label="light">○<span class="scheme-word"> light</span></button>
+      <button type="submit" name="scheme" value="dark" title="Dark" aria-pressed="{{ eq $scheme "dark" }}" aria-label="dark">●<span class="scheme-word"> dark</span></button>
+    </form>
     {{- if .Authenticated }}
     {{- if .User }}<span class="user" title="signed in as">{{ .User }}</span>{{ end }}
     <!-- Real form, POST: logout is a state change and works without JS.
@@ -84,6 +92,11 @@
     {{- end }}
 </nav>{{end}}
 
+{{/* Every full page opens here, so each one carries the reader's scheme
+     (scheme.go) and the first paint is already right. */}}
+{{define "html-open"}}<!doctype html>
+<html lang="en" data-scheme="{{ scheme }}">{{end}}
+
 {{/* The htmx attributes every <body> carries (page, canvas, edit). hx-boost:
      in-app navigation swaps without a full reload; the server still renders
      every page, so links work with JS off too. htmx 4 inherits nothing
@@ -92,8 +105,7 @@
      failed page navigation reloads in full to show the error page (islands.js). */}}
 {{define "hx-body"}}hx-boost:inherited="true" hx-status:4xx:inherited="swap:none push:false" hx-status:5xx:inherited="swap:none push:false"{{end}}
 
-{{define "page"}}<!doctype html>
-<html lang="en">
+{{define "page"}}{{template "html-open"}}
 {{template "head" .}}
 <body {{template "hx-body"}}>
   {{template "nav" .}}

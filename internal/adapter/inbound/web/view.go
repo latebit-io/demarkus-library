@@ -106,6 +106,7 @@ func NewView() (*View, error) {
 			"universe":   func() string { return "" },
 			"librarian":  func() string { return "" },
 			"version":    func() string { return "" },
+			"scheme":     func() string { return "" },
 			// Static: shared by previewize and the preview-link template.
 			"previewTrigger": func() string { return previewTrigger },
 		}).
@@ -156,6 +157,7 @@ func (v *View) Render(c *echo.Context, w io.Writer, name string, data any) error
 		return err
 	}
 	token, _ := c.Get(csrfContextKey).(string)
+	scheme := readerScheme(c)
 	ctx := c.Request().Context()
 	b := v.roomBranding(ctx)
 	// One resolution per world per render: the title, nav, logo, and
@@ -197,6 +199,7 @@ func (v *View) Render(c *echo.Context, w io.Writer, name string, data any) error
 		"universe":  func() string { return b.Terms.Universe },
 		"librarian": func() string { return librarianIdentity{brands: v.worlds, terms: b.Terms}.name(ctx) },
 		"version":   func() string { return v.version },
+		"scheme":    func() string { return scheme },
 	})
 	return cl.ExecuteTemplate(w, name, data)
 }

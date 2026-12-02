@@ -1,8 +1,7 @@
 {{/* The branding desk (ADR 0008): a world's owners set its name, stylesheet,
      and logo from inside the room. Saves publish the world's own
      /.well-known/library/ documents; nothing touches the deployment. */}}
-{{define "branding"}}<!doctype html>
-<html lang="en">
+{{define "branding"}}{{template "html-open"}}
 {{template "head" .}}
 <body {{template "hx-body"}} class="edit-page">
   {{template "nav" .}}
