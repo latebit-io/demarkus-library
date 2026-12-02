@@ -29,17 +29,40 @@ func TestBrowserSchemeSwitch(t *testing.T) {
 	}
 	app, _ := inWorldApp(t, svc)
 	app.Use(CSRFMiddleware(false)) // the htmx post must pass it like the form does
-	var refuse, refused atomic.Bool
+	// A refused save is held until the test releases it, so each step sees
+	// the page while the post is in flight rather than racing a timer.
+	var refuse atomic.Bool
+	arrived, release := make(chan struct{}, 1), make(chan struct{})
 	app.Pre(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
-			if c.Request().URL.Path == "/scheme" && refuse.Load() {
-				refused.Store(true)
-				time.Sleep(300 * time.Millisecond) // long enough to detach the form meanwhile
-				return echo.NewHTTPError(http.StatusInternalServerError, "refused")
+			if c.Request().URL.Path != "/scheme" || !refuse.Load() {
+				return next(c)
 			}
-			return next(c)
+			arrived <- struct{}{}
+			select {
+			case <-release:
+			case <-c.Request().Context().Done():
+			case <-time.After(5 * time.Second): // a failed test must not hang the server's close
+			}
+			return echo.NewHTTPError(http.StatusInternalServerError, "refused")
 		}
 	})
+	held := func(step string) {
+		t.Helper()
+		select {
+		case <-arrived:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the switch never posted", step)
+		}
+	}
+	refuseNow := func() {
+		t.Helper()
+		select {
+		case release <- struct{}{}:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the held post was gone before its release")
+		}
+	}
 	SchemeRoutes(app, CookieConfig{})
 	srv := browserServer(t, app)
 	b := launchBrowser(t)
@@ -77,24 +100,20 @@ func TestBrowserSchemeSwitch(t *testing.T) {
 	refuse.Store(true)
 	x, y = b.centre(t, `nav form.scheme button[value="light"]`)
 	b.click(t, x, y)
-	for deadline := time.Now().Add(5 * time.Second); !refused.Load(); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the switch never posted")
-		}
-	}
+	held("attached form")
+	b.waitFor(t, `document.documentElement.dataset.scheme === "light"`)
+	refuseNow()
 	b.waitFor(t, `document.documentElement.dataset.scheme === "dark" && `+
 		`document.querySelector('nav form.scheme [aria-pressed="true"]').value === "dark"`)
 	// Also when the form is gone by the time the refusal lands, as when a
 	// navigation swaps the nav out mid-request.
-	refused.Store(false)
 	x, y = b.centre(t, `nav form.scheme button[value="light"]`)
 	b.click(t, x, y)
-	b.eval(t, `document.querySelector("nav form.scheme").remove()`)
+	held("detached form")
 	b.waitFor(t, `document.documentElement.dataset.scheme === "light"`)
+	b.eval(t, `document.querySelector("nav form.scheme").remove()`)
+	refuseNow()
 	b.waitFor(t, `document.documentElement.dataset.scheme === "dark"`)
-	if !refused.Load() {
-		t.Fatal("the detached form's post never reached the server")
-	}
 	refuse.Store(false)
 
 	// Another tab saved light: the next boosted page follows the saved choice,
