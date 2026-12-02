@@ -67,34 +67,42 @@
   }
 
   // A world's stylesheet rides in the swapped body and may still be loading
-  // when diagrams pick a theme. The timeout covers a sheet that already failed.
+  // when diagrams pick a theme. The timeout covers a sheet that already failed;
+  // the result says whether every sheet settled before it.
   function stylesSettled() {
     var pending = Array.prototype.filter.call(
       document.querySelectorAll('link[rel="stylesheet"]'), function (link) { return !link.sheet; });
-    if (!pending.length) return Promise.resolve();
+    if (!pending.length) return Promise.resolve(true);
     return Promise.race([
       Promise.all(pending.map(function (link) {
         return new Promise(function (done) {
           link.addEventListener("load", done, { once: true });
           link.addEventListener("error", done, { once: true });
         });
-      })),
-      new Promise(function (done) { setTimeout(done, 3000); }),
+      })).then(function () { return true; }),
+      new Promise(function (done) { setTimeout(done, 3000, false); }),
     ]);
+  }
+
+  // "neutral" is mermaid's greyscale theme: diagrams print in the room's ink.
+  function mermaidTheme(el) { return isDarkAt(el) ? "dark" : "neutral"; }
+
+  // One render at a time: mermaid's theme is global, so an overlapping run
+  // would draw the rest of another's diagrams in its theme.
+  var mermaidTurn = Promise.resolve();
+  function renderMermaid(root) {
+    if (!root.querySelector("pre > code.language-mermaid")) return;
+    mermaidTurn = mermaidTurn.then(function () { return drawMermaid(root); });
   }
 
   // Swap each ```mermaid block for a <pre class="mermaid"> of its source for
   // mermaid.run(); a block that fails to parse is restored as readable source.
-  function renderMermaid(root) {
+  function drawMermaid(root) {
     var blocks = root.querySelectorAll("pre > code.language-mermaid");
     if (!blocks.length) return;
-    Promise.all([loadScript("/static/vendor/mermaid.min.js"), stylesSettled()]).then(function () {
-      window.mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: "strict",
-        // "neutral" is mermaid's greyscale theme: diagrams print in the room's ink.
-        theme: isDarkAt(blocks[0].parentElement.parentElement || document.body) ? "dark" : "neutral",
-      });
+    return Promise.all([loadScript("/static/vendor/mermaid.min.js"), stylesSettled()]).then(function () {
+      var at = blocks[0].parentElement.parentElement || document.body, theme = mermaidTheme(at);
+      window.mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: theme });
       var targets = [];
       blocks.forEach(function (code) {
         var holder = document.createElement("pre");
@@ -111,14 +119,99 @@
           // A diagram that failed to parse degrades back to the readable
           // source block; a rendered one gets its popout button.
           targets.forEach(function (t) {
-            if (t.holder.querySelector("svg")) dressDiagram(t.holder);
-            else t.holder.replaceWith(t.orig);
+            if (t.holder.querySelector("svg")) {
+              t.holder._source = t.orig; // kept for a re-render on a scheme change
+              t.holder.dataset.theme = theme;
+              dressDiagram(t.holder);
+              if (t.orig._refocus) { // a re-theme took the focused popout button away
+                t.orig._refocus = false;
+                var pop = t.holder.querySelector("button.diagram-pop");
+                if (pop) pop.focus();
+              }
+            } else t.holder.replaceWith(t.orig);
           });
+          // The scheme turned mid-run, while these were not yet drawn.
+          if (mermaidTheme(at) !== theme) rethemeDiagrams();
         });
     }).catch(function (err) {
       // Library failed to load — blocks stay readable source (the
       // designed degradation); log for debuggability, never throw.
       console.warn("mermaid island unavailable:", err);
+    });
+  }
+
+  // Diagrams bake their theme into the SVG: render again, from the kept
+  // source, each one drawn in the other theme. One in the overlay waits.
+  function rethemeDiagrams() {
+    var stale = false;
+    document.querySelectorAll("pre.mermaid").forEach(function (holder) {
+      if (holder._source && holder.querySelector(":scope > svg.diagram") &&
+          holder.dataset.theme !== mermaidTheme(holder.parentElement)) {
+        holder._source._refocus = holder.contains(document.activeElement);
+        holder.replaceWith(holder._source);
+        stale = true;
+      }
+    });
+    if (stale) renderMermaid(document.body);
+  }
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", rethemeDiagrams);
+
+  // --- color scheme switch (scheme.go) -----------------------------------
+  // htmx posts the choice for the next full load; the attribute repaints this
+  // one. savedScheme is what the cookie holds, pendingScheme a post in flight.
+  var savedScheme = document.documentElement.dataset.scheme || "auto", pendingScheme = null;
+  function applyScheme(choice) {
+    var form = document.querySelector("form.scheme");
+    if (form) form.querySelectorAll("button").forEach(function (b) {
+      b.setAttribute("aria-pressed", String(b.value === choice));
+    });
+    if (document.documentElement.dataset.scheme === choice) return;
+    document.documentElement.dataset.scheme = choice;
+    rethemeDiagrams();
+  }
+  document.addEventListener("submit", function (e) {
+    var form = e.target, choice = e.submitter && e.submitter.value;
+    if (!form.matches("form.scheme") || !choice) return;
+    pendingScheme = choice;
+    applyScheme(choice);
+  });
+  document.addEventListener("htmx:finally:request", function (e) {
+    var ctx = e.detail && e.detail.ctx, submit = ctx && ctx.sourceEvent;
+    if (!e.target.matches || !e.target.matches("form.scheme") || !submit || !submit.submitter) return;
+    var choice = submit.submitter.value;
+    if (ctx.response && ctx.response.status < 400) savedScheme = choice;
+    if (choice !== pendingScheme) return; // replaced by a later click
+    pendingScheme = null;
+    // An unsaved choice would revert at the next full load; revert it now.
+    if (savedScheme !== choice) applyScheme(savedScheme);
+  });
+  // htmx swaps only <body>: the fresh nav presses the saved choice, which
+  // another tab may have changed. A post still in flight keeps this tab's.
+  function adoptSavedScheme() {
+    var pressed = document.querySelector('form.scheme [aria-pressed="true"]');
+    if (pressed && !pendingScheme) savedScheme = pressed.value;
+    applyScheme(pendingScheme || savedScheme);
+  }
+  // A theme that sets color-scheme itself wins over the reader, so the
+  // switch would do nothing: hide it. Probed once per set of stylesheets.
+  var schemeSheets, schemeForced = false;
+  function syncSchemeSwitch() {
+    if (!document.querySelector("form.scheme")) return;
+    stylesSettled().then(function (settled) {
+      var form = document.querySelector("form.scheme");
+      var sheets = Array.prototype.map.call(
+        document.querySelectorAll('link[rel="stylesheet"]'), function (link) { return link.href; }).join(" ");
+      if (sheets !== schemeSheets) {
+        // Both probes run before any paint.
+        var root = document.documentElement, chosen = root.dataset.scheme || "auto";
+        root.dataset.scheme = "light";
+        var light = isDarkAt(document.body);
+        root.dataset.scheme = "dark";
+        schemeForced = isDarkAt(document.body) === light;
+        root.dataset.scheme = chosen;
+        schemeSheets = settled ? sheets : null; // a sheet still loading may yet force
+      }
+      if (form) form.hidden = schemeForced;
     });
   }
 
@@ -989,7 +1082,9 @@
     svg._home = null;
   }
   document.addEventListener("overlay-hidden", function (e) {
-    if (e.target.id === "diagram-overlay") parkDiagram(e.target.querySelector(".graph-canvas"));
+    if (e.target.id !== "diagram-overlay") return;
+    parkDiagram(e.target.querySelector(".graph-canvas"));
+    rethemeDiagrams(); // the scheme may have turned while it was out
   });
   document.addEventListener("click", function (e) {
     var button = e.target.closest && e.target.closest("button.diagram-pop");
@@ -1642,6 +1737,7 @@
     showAllProgress();
     showSpineProgress();
     scan(document.body);
+    syncSchemeSwitch();
     showFocus();
   });
   // The browser's own jump to a loaded #fragment lands by the load event
@@ -1655,15 +1751,14 @@
     showFocusedPane();
     showSection(location.hash.slice(1));
   }
-  // htmx fragment swaps (hx-boost navigation) land after settle; rescan
-  // just the swapped subtree, and re-center the canvas only when the swap
-  // actually re-rendered panes. after:settle fires for EVERY swap — hover
-  // preview cards, palette keystrokes, librarian exchanges — and
-  // re-centering on those yanked the viewport mid-read. Listened on the
-  // document: a body-level swap keeps the element, but this survives either way.
+  // Rescan just the swapped subtree. after:settle fires for every swap (previews,
+  // palette keystrokes), so re-center only when panes re-rendered: centering on
+  // the rest yanked the viewport mid-read.
   document.addEventListener("htmx:after:settle", function (e) {
     var t = e.target;
-    if (t === document.body) { restorePositions(); showAllProgress(); showSpineProgress(); }
+    if (t === document.body) {
+      restorePositions(); showAllProgress(); showSpineProgress(); adoptSavedScheme(); syncSchemeSwitch();
+    }
     scan(t);
     if (t === document.body ||
         (t.matches && t.matches("main.canvas, .pane")) ||

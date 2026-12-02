@@ -262,6 +262,8 @@ func main() {
 	} else {
 		logger.Info("page-scroll room selected (DEMARKUS_PANE_SCROLL=false)")
 	}
+	// The reader's light/dark switch, outside the turnstile (scheme.go).
+	web.SchemeRoutes(app, web.CookieConfig{Secure: config.CookieSecure})
 	web.RoomRoutes(app, room, turnstile...)
 
 	logger.Info("demarkus Library reading room starting",
