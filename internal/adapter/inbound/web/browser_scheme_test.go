@@ -34,6 +34,7 @@ func TestBrowserSchemeSwitch(t *testing.T) {
 		return func(c *echo.Context) error {
 			if c.Request().URL.Path == "/scheme" && refuse.Load() {
 				refused.Store(true)
+				time.Sleep(300 * time.Millisecond) // long enough to detach the form meanwhile
 				return echo.NewHTTPError(http.StatusInternalServerError, "refused")
 			}
 			return next(c)
@@ -83,6 +84,17 @@ func TestBrowserSchemeSwitch(t *testing.T) {
 	}
 	b.waitFor(t, `document.documentElement.dataset.scheme === "dark" && `+
 		`document.querySelector('nav form.scheme [aria-pressed="true"]').value === "dark"`)
+	// Also when the form is gone by the time the refusal lands, as when a
+	// navigation swaps the nav out mid-request.
+	refused.Store(false)
+	x, y = b.centre(t, `nav form.scheme button[value="light"]`)
+	b.click(t, x, y)
+	b.eval(t, `document.querySelector("nav form.scheme").remove()`)
+	b.waitFor(t, `document.documentElement.dataset.scheme === "light"`)
+	b.waitFor(t, `document.documentElement.dataset.scheme === "dark"`)
+	if !refused.Load() {
+		t.Fatal("the detached form's post never reached the server")
+	}
 	refuse.Store(false)
 
 	// Another tab saved light: the next boosted page follows the saved choice,

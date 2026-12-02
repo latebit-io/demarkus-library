@@ -175,9 +175,11 @@
     pendingScheme = choice;
     applyScheme(choice);
   });
+  // Judged by the submit's own target: htmx dispatches a detached form's
+  // events on document, and a swap may repoint ctx.sourceElement.
   document.addEventListener("htmx:finally:request", function (e) {
     var ctx = e.detail && e.detail.ctx, submit = ctx && ctx.sourceEvent;
-    if (!e.target.matches || !e.target.matches("form.scheme") || !submit || !submit.submitter) return;
+    if (!submit || !submit.submitter || !submit.target.matches || !submit.target.matches("form.scheme")) return;
     var choice = submit.submitter.value;
     if (ctx.response && ctx.response.status < 400) savedScheme = choice;
     if (choice !== pendingScheme) return; // replaced by a later click
