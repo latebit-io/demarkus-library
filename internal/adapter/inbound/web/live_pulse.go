@@ -44,7 +44,7 @@ type pulseItemVM struct {
 	World  string
 	Person string // the person badge: the verified user, when stamped
 	Agent  string // the agent badge: the writing software
-	At     string // the day and clock time the room heard of it, UTC
+	At     string // the day and clock time it happened, UTC
 	Stamp  string // the same instant for <time datetime>
 }
 
@@ -58,7 +58,8 @@ func livePulseURL(t trail, idx int) string {
 // pane idx.
 func pulseItems(pulses []domain.Pulse, t trail, idx int) []pulseItemVM {
 	items := make([]pulseItemVM, 0, len(pulses))
-	for _, p := range pulses {
+	for i := range pulses {
+		p := &pulses[i]
 		at := p.At.UTC()
 		item := pulseItemVM{What: pulseWhat(p.Change), Path: p.Path, World: p.World, Person: p.User, Agent: p.Agent,
 			At: at.Format(pulseClock), Stamp: at.Format(time.RFC3339)}
@@ -86,7 +87,7 @@ func pulseWhat(change domain.Change) string {
 	return what
 }
 
-func samePulse(a, b domain.Pulse) bool { return a.Change == b.Change && a.At.Equal(b.At) }
+func samePulse(a, b domain.Pulse) bool { return a.Change == b.Change }
 
 // showsPulse reports a pane that lists recent activity: a pulse kind's bare
 // form, so the universe floor but not a world's map.

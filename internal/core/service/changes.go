@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"sync"
@@ -24,7 +25,9 @@ func (s *ReadingService) FollowChanges(ctx context.Context, feed port.ChangeFeed
 			apply(change)
 		}
 		if change.Activity() {
-			s.pulse.record(domain.Pulse{Change: change, At: time.Now()})
+			p := domain.Pulse{Change: change, Heard: time.Now()}
+			p.At = cmp.Or(p.At, p.Heard) // a world older than stamps sends none
+			s.pulse.record(p)
 		}
 		s.watchers.notify(change)
 	}

@@ -23,9 +23,10 @@ func graphWrites(body string) []string {
 	return writes
 }
 
-// writtenAt is p written secs after pulseAt; micros is that time as a cursor.
-func writtenAt(p domain.Pulse, secs int) domain.Pulse {
-	p.At = pulseAt.Add(time.Duration(secs) * time.Second)
+// heardAt is p heard secs after pulseAt; micros is that time as a cursor. Its
+// write time stays pulseAt, before every drawing: the graph goes by Heard.
+func heardAt(p domain.Pulse, secs int) domain.Pulse {
+	p.Heard = pulseAt.Add(time.Duration(secs) * time.Second)
 	return p
 }
 
@@ -36,10 +37,10 @@ func micros(secs int) string {
 // liveGraphLists is three lists over a drawing read at second 2: the archive
 // at 3 is in the list at connect yet missing from the drawing.
 func liveGraphLists() *fakeWatcher {
-	drawn := writtenAt(pulseOf(domain.OpAppend, "team-a", "/drawn.md", 4), 1)
-	archived := writtenAt(pulseOf(domain.OpArchive, "team-b", "/old.md", 3), 3)
-	created := writtenAt(pulseOf(domain.OpPublish, "team-a", "/new.md", 1), 4)
-	rewritten := writtenAt(pulseOf(domain.OpPublish, "team-a", "/drawn.md", 5), 5)
+	drawn := heardAt(pulseOf(domain.OpAppend, "team-a", "/drawn.md", 4), 1)
+	archived := heardAt(pulseOf(domain.OpArchive, "team-b", "/old.md", 3), 3)
+	created := heardAt(pulseOf(domain.OpPublish, "team-a", "/new.md", 1), 4)
+	rewritten := heardAt(pulseOf(domain.OpPublish, "team-a", "/drawn.md", 5), 5)
 	return &fakeWatcher{pulseSignals: 2, pulses: [][]domain.Pulse{
 		{archived, drawn},
 		{created, archived, drawn},

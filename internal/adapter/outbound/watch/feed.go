@@ -29,6 +29,11 @@ type noticeSource interface {
 	Close()
 }
 
+// feedBacklog is how many of a world's latest changes a cursorless open
+// replays, coalesced per path: headroom over any recent-activity list after
+// a restart, derived graph writes included.
+const feedBacklog = 64
+
 // Backoff between subscriptions. fetch.Watch already rides out dropped streams
 // and stalls; the feed only reopens a watch the server ended for good.
 const (
@@ -54,7 +59,7 @@ func NewFeed(client subscriber, host, token string, logger *slog.Logger) *Feed {
 	host = world.NormalizeHost(host)
 	return &Feed{
 		open: func(ctx context.Context, since protocol.Cursor) (noticeSource, error) {
-			w, err := client.Watch(ctx, fetch.WatchRequest{Host: host, Path: "/", Token: token, Since: since, Coalesce: true})
+			w, err := client.Watch(ctx, fetch.WatchRequest{Host: host, Path: "/", Token: token, Since: since, Coalesce: true, Backlog: feedBacklog})
 			if err != nil {
 				return nil, err
 			}
@@ -70,7 +75,7 @@ func NewMCPFeed(source mcpwatch.Source, name string, logger *slog.Logger) *Feed 
 	uri := mcpwatch.SubscriptionURI(name, "/")
 	return &Feed{
 		open: func(ctx context.Context, since protocol.Cursor) (noticeSource, error) {
-			w, err := mcpwatch.Open(ctx, source, mcpwatch.Request{URI: uri, Since: since, Coalesce: true})
+			w, err := mcpwatch.Open(ctx, source, mcpwatch.Request{URI: uri, Since: since, Coalesce: true, Backlog: feedBacklog})
 			if err != nil {
 				return nil, err
 			}
@@ -102,8 +107,8 @@ func (f *Feed) run(ctx context.Context, out chan<- domain.Change) {
 			started := time.Now()
 			f.logger.Info("watch: subscribed", "world", f.world, "resumed", !since.IsZero())
 			if since.IsZero() {
-				// Without a cursor nothing replays what landed before this watch: views
-				// cached first, or a quiet world's pause (an MCP ack carries no cursor).
+				// Without a cursor the backlog replays only the newest changes, so views
+				// cached before this watch may be stale past it.
 				err = send(ctx, out, domain.Change{World: f.world, Resync: true})
 			}
 			if err == nil {
@@ -174,7 +179,7 @@ func (f *Feed) change(notice fetch.Notice) (domain.Change, bool) {
 		return domain.Change{}, false
 	}
 	return domain.Change{World: f.world, Path: event.Path, Op: op, Version: event.Version,
-		Agent: event.Agent, User: event.User, Derived: protocol.IsGeneratedGraphPath(event.Path)}, true
+		Agent: event.Agent, User: event.User, At: event.At, Derived: protocol.IsGeneratedGraphPath(event.Path)}, true
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {

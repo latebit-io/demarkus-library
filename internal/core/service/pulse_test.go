@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
 	"github.com/latebit-io/demarkus-library/internal/core/port"
@@ -12,8 +13,8 @@ import (
 
 func pulsePaths(pulses []domain.Pulse) []string {
 	paths := make([]string, 0, len(pulses))
-	for _, p := range pulses {
-		paths = append(paths, p.World+p.Path)
+	for i := range pulses {
+		paths = append(paths, pulses[i].World+pulses[i].Path)
 	}
 	return paths
 }
@@ -22,8 +23,10 @@ func pulsePaths(pulses []domain.Pulse) []string {
 // its world, newest first, and keeps only the latest pulseCap.
 func TestPulseLogKeepsEachDocumentOnce(t *testing.T) {
 	var l pulseLog
+	clock := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	write := func(world, path, op string) {
-		l.record(domain.Pulse{World: world, Path: path, Op: op})
+		clock = clock.Add(time.Second)
+		l.record(domain.Pulse{World: world, Path: path, Op: op, At: clock})
 	}
 	write("h.example.org", "/a.md", "publish")
 	write("h.example.org", "/b.md", "publish")
@@ -49,7 +52,7 @@ func TestPulseLogKeepsEachDocumentOnce(t *testing.T) {
 // host is the open network); a resync adds nothing, and each write signals.
 func TestPulseMasksByTheReadersWorlds(t *testing.T) {
 	ctx := port.WithReader(t.Context(), "a")
-	svc := NewReadingService(fakeGateway{worlds: []domain.WorldInfo{{Name: "team-a"}}}, fakeRenderer{}, nil)
+	svc := newTestService(fakeGateway{worlds: []domain.WorldInfo{{Name: "team-a"}}}, fakeRenderer{})
 	signal := svc.WatchPulse(ctx)
 
 	svc.FollowChanges(ctx, fakeFeed{
@@ -75,7 +78,7 @@ func TestPulseMasksByTheReadersWorlds(t *testing.T) {
 // neither lists nor signals.
 func TestPulseSkipsDerivedWrites(t *testing.T) {
 	ctx := port.WithReader(t.Context(), "a")
-	svc := NewReadingService(fakeGateway{worlds: []domain.WorldInfo{{Name: "team-a"}}}, fakeRenderer{}, nil)
+	svc := newTestService(fakeGateway{worlds: []domain.WorldInfo{{Name: "team-a"}}}, fakeRenderer{})
 	signal := svc.WatchPulse(ctx)
 
 	svc.FollowChanges(ctx, fakeFeed{{World: "team-a", Path: "/graph/worlds/team-a/9.md", Op: "publish", Derived: true}})
@@ -95,9 +98,64 @@ func TestPulseSkipsDerivedWrites(t *testing.T) {
 // A reader whose world list fails gets the error, never an unmasked pulse.
 func TestPulseFailsWithTheWorldList(t *testing.T) {
 	ctx := port.WithReader(t.Context(), "a")
-	svc := NewReadingService(fakeGateway{worldsErr: domain.ErrUnauthorized}, fakeRenderer{}, nil)
+	svc := newTestService(fakeGateway{worldsErr: domain.ErrUnauthorized}, fakeRenderer{})
 	svc.pulse.record(domain.Pulse{World: "team-a", Path: "/a.md"})
 	if got, err := svc.Pulse(ctx); !errors.Is(err, domain.ErrUnauthorized) || got != nil {
 		t.Errorf("Pulse = %v, %v; want nothing and unauthorized", got, err)
+	}
+}
+
+// Two replicas that heard the same writes in different orders, one live and
+// one from a backlog after a gap, list the same documents in the same order;
+// a replayed write older than the newest pulseCap falls off.
+func TestPulseLogConvergesOnWriteTime(t *testing.T) {
+	base := time.Date(2026, 12, 3, 13, 0, 0, 0, time.UTC)
+	worlds := []string{"hub.example.org", "servicing.example.org"} // hosts: every reader's mask shows them
+	writes := make([]domain.Pulse, 0, pulseCap+2)
+	for i := range pulseCap + 2 {
+		// Pairs share a second and a path, so only the world tells them apart.
+		writes = append(writes, domain.Pulse{World: worlds[i%2], Path: fmt.Sprintf("/%d.md", i/2), Op: "publish", At: base.Add(time.Duration(i/2) * time.Second)})
+	}
+	var live, replayed pulseLog
+	for _, p := range writes {
+		live.record(p)
+	}
+	for _, world := range slices.Backward(worlds) {
+		for _, p := range writes {
+			if p.World == world {
+				replayed.record(p)
+			}
+		}
+	}
+	got, want := pulsePaths(replayed.visible(hostIndex{})), pulsePaths(live.visible(hostIndex{}))
+	if !slices.Equal(got, want) {
+		t.Fatalf("replayed order %v, live order %v: replicas disagree", got, want)
+	}
+	if len(want) != pulseCap || slices.Contains(want, "hub.example.org/0.md") {
+		t.Fatalf("pulse = %v, want the newest %d without the oldest write", want, pulseCap)
+	}
+	live.record(writes[0])
+	if slices.Contains(pulsePaths(live.visible(hostIndex{})), "hub.example.org/0.md") {
+		t.Error("a replayed write older than every listed one was listed")
+	}
+}
+
+// The pulse dates a write by the world's stamp, and by when the room heard
+// it only when the world sent none.
+func TestPulseDatesByTheWorldsStamp(t *testing.T) {
+	ctx := port.WithReader(t.Context(), "a")
+	svc := newTestService(fakeGateway{worlds: []domain.WorldInfo{{Name: "team-a"}}}, fakeRenderer{})
+	stamped := time.Date(2026, 12, 3, 13, 50, 7, 0, time.UTC)
+	before := time.Now()
+	svc.FollowChanges(ctx, fakeFeed{
+		{World: "team-a", Path: "/old.md", Op: "publish", At: stamped},
+		{World: "team-a", Path: "/unstamped.md", Op: "publish"},
+	})
+	got, err := svc.Pulse(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Path != "/unstamped.md" || got[0].At.Before(before) || !got[1].At.Equal(stamped) {
+		t.Fatalf("pulse = %+v, want the unstamped write at the time heard, then old.md at its stamp", got)
 	}
 }

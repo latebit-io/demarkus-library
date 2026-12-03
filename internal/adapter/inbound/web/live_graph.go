@@ -22,7 +22,8 @@ const LiveGraphPath = "/live/graph"
 
 // LiveGraph names, one event each, the writes in the reader's recent activity
 // after graphSince, so a write between the drawing and the stream still lands.
-// Each frame's id is its write time, the cursor a reconnect resumes from.
+// Each frame's id is when the pod heard the write, the cursor a reconnect
+// resumes from.
 func (h LiveHandler) LiveGraph(c *echo.Context) error {
 	if crossSiteStream(c) {
 		return echo.NewHTTPError(http.StatusForbidden, "cross-site stream rejected")
@@ -32,17 +33,18 @@ func (h LiveHandler) LiveGraph(c *echo.Context) error {
 	}
 	since := graphSince(c.Request())
 	return h.followPulse(c, nil, func(out *sseWriter, pulses []domain.Pulse, _ bool) {
-		// Oldest first, the order they were written in.
-		for _, p := range slices.Backward(pulses) {
-			if at := p.At.UnixMicro(); at > since {
-				out.sendID("write", strconv.FormatInt(at, 10), graphWrite(p))
-				since = at
+		// In the order this pod heard them, which is the cursor's.
+		slices.SortFunc(pulses, func(a, b domain.Pulse) int { return a.Heard.Compare(b.Heard) })
+		for i := range pulses {
+			if heard := pulses[i].Heard.UnixMicro(); heard > since {
+				out.sendID("write", strconv.FormatInt(heard, 10), graphWrite(pulses[i]))
+				since = heard
 			}
 		}
 	})
 }
 
-// graphSince is the write time, in microseconds, a stream resumes after: the
+// graphSince is the heard time, in microseconds, a stream resumes after: the
 // last frame the client saw (Last-Event-ID, on EventSource's own reconnect),
 // else the drawing the overlay shows (since, its data-drawn), else now.
 func graphSince(r *http.Request) int64 {
