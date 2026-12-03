@@ -32,7 +32,8 @@ const (
 )
 
 // Pulse is one write as the floor's recent activity lists it. Heard is when
-// this pod heard it, the live graph's cursor: finer than At's whole seconds.
+// this pod heard it, distinct per write to the microsecond: the live graph's
+// cursor, finer than At's whole seconds.
 type Pulse struct {
 	Change
 	Heard time.Time

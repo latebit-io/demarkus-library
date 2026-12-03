@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
 )
@@ -19,6 +20,7 @@ const pulseCap = 12
 type pulseLog struct {
 	mu     sync.Mutex
 	recent []domain.Pulse
+	heard  time.Time // the last Heard given out
 }
 
 // A world's feed delivers in sequence, so a later arrival for a path is its
@@ -27,6 +29,12 @@ func (l *pulseLog) record(p domain.Pulse) {
 	world := domain.WorldKey(p.World)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// Heard is the live graph's cursor, in microseconds: a burst such as a
+	// backlog replay must not give two writes the same one.
+	if next := l.heard.Add(time.Microsecond); p.Heard.Before(next) {
+		p.Heard = next
+	}
+	l.heard = p.Heard
 	l.recent = slices.DeleteFunc(l.recent, func(old domain.Pulse) bool {
 		return old.Path == p.Path && domain.WorldKey(old.World) == world
 	})

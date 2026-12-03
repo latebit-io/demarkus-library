@@ -159,3 +159,23 @@ func TestPulseDatesByTheWorldsStamp(t *testing.T) {
 		t.Fatalf("pulse = %+v, want the unstamped write at the time heard, then old.md at its stamp", got)
 	}
 }
+
+// Writes heard in one microsecond, as a backlog replay can be, still get
+// distinct cursors in the order heard, so the live graph streams each.
+func TestPulseLogHeardIsDistinct(t *testing.T) {
+	var l pulseLog
+	heard := time.Date(2026, 12, 3, 13, 0, 0, 0, time.UTC)
+	for _, path := range []string{"/a.md", "/b.md", "/c.md"} {
+		l.record(domain.Pulse{World: "h.example.org", Path: path, Op: "publish", At: heard, Heard: heard})
+	}
+	got := l.visible(hostIndex{})
+	slices.SortFunc(got, func(a, b domain.Pulse) int { return a.Heard.Compare(b.Heard) })
+	for i := 1; i < len(got); i++ {
+		if got[i].Heard.UnixMicro() <= got[i-1].Heard.UnixMicro() {
+			t.Fatalf("heard %v then %v: cursors not distinct", got[i-1].Heard, got[i].Heard)
+		}
+	}
+	if paths := pulsePaths(got); !slices.Equal(paths, []string{"h.example.org/a.md", "h.example.org/b.md", "h.example.org/c.md"}) {
+		t.Errorf("cursor order %v, want the order heard", paths)
+	}
+}
