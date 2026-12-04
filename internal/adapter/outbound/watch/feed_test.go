@@ -103,6 +103,7 @@ func receive(t *testing.T, changes <-chan domain.Change, n int) []domain.Change 
 func TestFeedMapsNotices(t *testing.T) {
 	published := event(1, protocol.OpPublish, "/a.md")
 	published.Event.Version, published.Event.Agent, published.Event.User = 4, "claude-code", "ana@example.org"
+	published.Event.At = time.Date(2026, 12, 3, 13, 50, 7, 0, time.UTC)
 	o := &opener{script: []subscribeResult{{watch: &scriptedWatch{notices: []fetch.Notice{
 		published,
 		event(2, "rename", "/b.md"),
@@ -118,7 +119,7 @@ func TestFeedMapsNotices(t *testing.T) {
 
 	want := []domain.Change{
 		{World: "h.example.org:6309", Resync: true}, // the first watch has no cursor
-		{World: "h.example.org:6309", Path: "/a.md", Op: domain.OpPublish, Version: 4, Agent: "claude-code", User: "ana@example.org"},
+		{World: "h.example.org:6309", Path: "/a.md", Op: domain.OpPublish, Version: 4, Agent: "claude-code", User: "ana@example.org", At: published.Event.At},
 		{World: "h.example.org:6309", Resync: true},
 		{World: "h.example.org:6309", Path: "/c.md", Op: domain.OpArchive},
 		{World: "h.example.org:6309", Path: "/graph/worlds/team-a/9.md", Op: domain.OpPublish, Derived: true},
@@ -212,5 +213,26 @@ func TestFeedResyncsWithoutACursor(t *testing.T) {
 	defer o.mu.Unlock()
 	if len(o.sinces) < 3 || !o.sinces[1].IsZero() || o.sinces[2] != acked {
 		t.Errorf("subscribe cursors = %v, want [zero zero %v]", o.sinces, acked)
+	}
+}
+
+// recordingSubscriber keeps each watch request and refuses it.
+type recordingSubscriber struct{ requests []fetch.WatchRequest }
+
+func (r *recordingSubscriber) Watch(_ context.Context, req fetch.WatchRequest) (*fetch.Watch, error) {
+	r.requests = append(r.requests, req)
+	return nil, errors.New("refused")
+}
+
+// Every open asks for the backlog; the client sends it only without a
+// cursor, so a restart refills the pulse and a resume replays the gap.
+func TestFeedAsksForTheBacklog(t *testing.T) {
+	sub := &recordingSubscriber{}
+	feed := NewFeed(sub, "h.example.org:6309", "", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if _, err := feed.open(t.Context(), protocol.Cursor{}); err == nil {
+		t.Fatal("open succeeded against a refusing subscriber")
+	}
+	if len(sub.requests) != 1 || sub.requests[0].Backlog != feedBacklog || !sub.requests[0].Coalesce {
+		t.Fatalf("requests = %+v, want one coalesced with a backlog of %d", sub.requests, feedBacklog)
 	}
 }

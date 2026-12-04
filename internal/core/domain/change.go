@@ -12,7 +12,10 @@ type Change struct {
 	Version int    // the edition the write made
 	Agent   string // the writing software, as the write stamped it
 	User    string // the verified person behind it, when the surface stamped one
-	Resync  bool
+	// At is when the change happened as the world stamped it, the same on
+	// every replica; zero from a world that predates it.
+	At     time.Time
+	Resync bool
 	// Derived marks a document generated from other writes, such as the graph
 	// export or a world-graph checkpoint: it still evicts, but is no one's activity.
 	Derived bool
@@ -28,9 +31,10 @@ const (
 	OpArchive = "archive"
 )
 
-// Pulse is one write as the floor's recent activity lists it: the change and
-// when the room heard of it.
+// Pulse is one write as the floor's recent activity lists it. Heard is when
+// this pod heard it, distinct per write to the microsecond: the live graph's
+// cursor, finer than At's whole seconds.
 type Pulse struct {
 	Change
-	At time.Time
+	Heard time.Time
 }

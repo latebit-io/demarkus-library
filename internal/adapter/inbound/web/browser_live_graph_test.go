@@ -15,9 +15,9 @@ import (
 func TestBrowserLiveGraphPulsesAndFades(t *testing.T) {
 	// After the drawing, which the page stamps when it renders.
 	archived := pulseOf(domain.OpArchive, "w.io", "/c.md", 3)
-	archived.At = time.Now().Add(time.Minute)
+	archived.Heard = time.Now().Add(time.Minute)
 	written := pulseOf(domain.OpAppend, "w.io", "/b.md", 2)
-	written.At = archived.At.Add(time.Minute)
+	written.Heard = archived.Heard.Add(time.Minute)
 	live := &fakeWatcher{
 		// The pane's edition stream ends at once: the test server serves one request at a time.
 		signals:      signalsThenClose(0),
