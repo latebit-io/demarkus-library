@@ -86,7 +86,8 @@ func planFloor(floor domain.Floor) floorPlan {
 	systems, portals := 0, 0
 	for i := range floor.Worlds {
 		fw := &floor.Worlds[i]
-		it := &wmItem{id: "w:" + fw.World.Name, kind: wmItemGroup, count: len(fw.Docs),
+		count, _ := worldDocCount(*fw, len(fw.Docs))
+		it := &wmItem{id: "w:" + fw.World.Name, kind: wmItemGroup, count: count,
 			group: &wmGroup{key: fw.World.Name, name: fw.World.Name, list: "/"}}
 		if fw.Portal {
 			it.r = floorPortalR

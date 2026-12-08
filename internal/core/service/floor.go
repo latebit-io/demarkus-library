@@ -13,9 +13,7 @@ import (
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
 )
 
-// floorSample caps the per-world catalog read on the floor. The map draws
-// worlds as aggregates sized by this count, so it is a count proxy, not a
-// satellite list; big worlds saturate at the cap.
+// floorSample caps each world's catalog read on the floor.
 const floorSample = 200
 
 // floorTTL bounds how long a freshly built floor is reused before a focused
@@ -94,6 +92,7 @@ func (s *ReadingService) buildFloor(ctx context.Context) (domain.Floor, error) {
 			if len(fw.Docs) > floorSample {
 				fw.Docs, fw.Truncated = fw.Docs[:floorSample], true
 			}
+			fw.Total = metaCount(raw.Metadata, "total")
 		}
 		floor.Worlds = append(floor.Worlds, fw)
 	}

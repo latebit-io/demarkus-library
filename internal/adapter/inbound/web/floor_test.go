@@ -73,6 +73,13 @@ func atlasFloor() domain.Floor {
 	}
 }
 
+// reportedFloor is atlasFloor with the server's total for team-a.
+func reportedFloor() domain.Floor {
+	floor := atlasFloor()
+	floor.Worlds[0].Total = 414
+	return floor
+}
+
 // Each world is a door with its catalog at a glance: counts, sections
 // largest first, and featured documents, all trail-aware and none of the
 // world's machinery (dot directories).
@@ -85,6 +92,7 @@ func TestWorldCards(t *testing.T) {
 		t.Fatalf("cards = %d, want 3", len(cards))
 	}
 	exact := worldCards(testFloor(), tr, 0)
+	counted := worldCards(reportedFloor(), tr, 0)
 	labels := func(links []cardLink) []string {
 		out := make([]string, 0, len(links))
 		for _, l := range links {
@@ -101,6 +109,7 @@ func TestWorldCards(t *testing.T) {
 		{name: "title from the root index", got: cards[0].Title, want: "Team Hub"},
 		{name: "sampled stats read at least", got: cards[0].Stats, want: "6+ docs · 2+ accepted · 3+ sections · links to 1 world"},
 		{name: "full catalog stats are exact", got: exact[0].Stats, want: "2 docs · 1 accepted · 1 section"},
+		{name: "reported total is the exact doc count", got: counted[0].Stats, want: "414 docs · 2+ accepted · 3+ sections · links to 1 world"},
 		{name: "sections largest first, then by name", got: labels(cards[0].Sections), want: []string{
 			"plans/ /t/u/~/team-a/d/plans/", "adr/ /t/u/~/team-a/d/adr/", "zeta/ /t/u/~/team-a/d/zeta/"}},
 		{name: "featured skips the root index", got: labels(cards[0].Featured), want: []string{
@@ -130,6 +139,7 @@ func TestFloorSummary(t *testing.T) {
 		{name: "sampled world reads at least", floor: atlasFloor(), want: "2 worlds · 6+ docs · 1 unreadable · 1 portal"},
 		{name: "unreadable world is named beside the total", floor: testFloor(), want: "2 worlds · 2 docs · 1 unreadable"},
 		{name: "exact when every world reads", floor: domain.Floor{Worlds: testFloor().Worlds[:1]}, want: "1 world · 2 docs"},
+		{name: "reported totals are exact", floor: reportedFloor(), want: "2 worlds · 414 docs · 1 unreadable · 1 portal"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -171,6 +181,15 @@ func TestFloorPaneRendersBrandedCards(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("universe missing %q", want)
 		}
+	}
+}
+
+// The map's world tooltip counts as the card does.
+func TestFloorSVGWorldTooltipUsesTotal(t *testing.T) {
+	tr := trail{Panes: []paneAddr{{Kind: paneFloor}}, Focus: 0}
+	svg := string(floorSVG(reportedFloor(), floorDraw{trail: tr, terms: DefaultTerms()}))
+	if !strings.Contains(svg, "<title>team-a — 414 documents</title>") {
+		t.Errorf("world tooltip lacks the reported total:\n%s", svg)
 	}
 }
 

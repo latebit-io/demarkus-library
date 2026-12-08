@@ -88,11 +88,18 @@ func partialLookup(raw domain.RawDocument) error {
 	if raw.Metadata["status"] != "partial" {
 		return nil
 	}
-	failed, _ := strconv.Atoi(raw.Metadata["failed"]) // counts are advisory; 0 on a malformed header
-	worlds, _ := strconv.Atoi(raw.Metadata["worlds"])
 	return &domain.PartialLookupError{
-		Failed:       failed,
-		Worlds:       worlds,
+		Failed:       metaCount(raw.Metadata, "failed"),
+		Worlds:       metaCount(raw.Metadata, "worlds"),
 		FailedWorlds: parseLookupFailureWorlds(raw.Body),
 	}
+}
+
+// metaCount reads a count header; 0 when absent or malformed.
+func metaCount(meta map[string]string, key string) int {
+	count, err := strconv.Atoi(meta[key])
+	if err != nil || count < 0 {
+		return 0
+	}
+	return count
 }

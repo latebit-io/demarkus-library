@@ -273,8 +273,10 @@ type FloorWorld struct {
 	// Truncated marks a catalog larger than the floor's sample, so a count
 	// of Docs reads as "at least".
 	Truncated bool
-	Err       bool
-	Portal    bool
+	// Total is the world's readable document count; 0 when unreported.
+	Total  int
+	Err    bool
+	Portal bool
 }
 
 // WorldCluster is one top-level directory of a world's catalog on the world
