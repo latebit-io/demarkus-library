@@ -105,11 +105,14 @@ func TestFloorMarksTruncatedCatalogs(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
 		rows      int
+		total     string // the lookup's total header; "" when absent
 		wantDocs  int
 		truncated bool
+		wantTotal int
 	}{
 		{name: "catalog fits the sample", rows: floorSample, wantDocs: floorSample},
 		{name: "catalog exceeds the sample", rows: floorSample + 1, wantDocs: floorSample, truncated: true},
+		{name: "server reports the total", rows: floorSample + 1, total: "4321", wantDocs: floorSample, truncated: true, wantTotal: 4321},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -121,15 +124,15 @@ func TestFloorMarksTruncatedCatalogs(t *testing.T) {
 			var limit int
 			svc := NewReadingService(fakeGateway{limit: &limit,
 				worlds: []domain.WorldInfo{{Name: "big"}},
-				raw:    domain.RawDocument{Body: table.String()},
+				raw:    domain.RawDocument{Body: table.String(), Metadata: map[string]string{"total": tt.total}},
 			}, fakeRenderer{}, nil)
 			floor, err := svc.Floor(t.Context())
 			if err != nil {
 				t.Fatalf("Floor: %v", err)
 			}
 			got := floor.Worlds[0]
-			if len(got.Docs) != tt.wantDocs || got.Truncated != tt.truncated {
-				t.Errorf("docs = %d, truncated = %v; want %d, %v", len(got.Docs), got.Truncated, tt.wantDocs, tt.truncated)
+			if len(got.Docs) != tt.wantDocs || got.Truncated != tt.truncated || got.Total != tt.wantTotal {
+				t.Errorf("docs = %d, truncated = %v, total = %d; want %d, %v, %d", len(got.Docs), got.Truncated, got.Total, tt.wantDocs, tt.truncated, tt.wantTotal)
 			}
 			if limit != floorSample+1 {
 				t.Errorf("lookup limit = %d, want %d", limit, floorSample+1)

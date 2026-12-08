@@ -64,8 +64,9 @@ func floorSummary(floor domain.Floor) string {
 			unreadable++
 		}
 		worlds++
-		docs += len(contentDocs(fw.Docs))
-		truncated = truncated || fw.Truncated
+		count, atLeast := worldDocCount(fw, len(contentDocs(fw.Docs)))
+		docs += count
+		truncated = truncated || atLeast
 	}
 	// The total leaves out unreadable worlds, so they are named beside it.
 	parts := []string{plural(worlds, "world"), sampledCount(docs, "doc", "docs", truncated)}
@@ -94,7 +95,8 @@ func worldCards(floor domain.Floor, t trail, idx int) []worldCardVM {
 			card.Sky = worldSky(docs)
 			card.Sections, card.MoreSections = worldSections(docs, open)
 			card.Featured = featuredDocs(docs, open)
-			stats = append(stats, sampledCount(len(docs), "doc", "docs", fw.Truncated))
+			count, atLeast := worldDocCount(fw, len(docs))
+			stats = append(stats, sampledCount(count, "doc", "docs", atLeast))
 			if n := acceptedCount(docs); n > 0 {
 				stats = append(stats, sampledCount(n, "accepted", "accepted", fw.Truncated))
 			}
@@ -112,6 +114,14 @@ func worldCards(floor domain.Floor, t trail, idx int) []worldCardVM {
 		cards = append(cards, card)
 	}
 	return cards
+}
+
+// worldDocCount is the reported total, else the sampled count.
+func worldDocCount(fw domain.FloorWorld, sampled int) (count int, atLeast bool) {
+	if fw.Total > 0 {
+		return fw.Total, false
+	}
+	return sampled, fw.Truncated
 }
 
 // contentDocs drops documents under dot directories (a world's branding and

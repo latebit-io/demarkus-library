@@ -10,6 +10,17 @@ import (
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
 )
 
+func TestMetaCount(t *testing.T) {
+	t.Parallel()
+
+	meta := map[string]string{"total": "340", "bad": "many", "negative": "-2"}
+	for key, want := range map[string]int{"total": 340, "bad": 0, "negative": 0, "absent": 0} {
+		if got := metaCount(meta, key); got != want {
+			t.Errorf("metaCount(%q) = %d, want %d", key, got, want)
+		}
+	}
+}
+
 func TestLookupParsesHits(t *testing.T) {
 	t.Parallel()
 
