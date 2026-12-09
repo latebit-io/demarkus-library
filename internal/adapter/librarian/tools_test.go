@@ -255,7 +255,7 @@ func TestMapTool_RendersClustersAndLinks(t *testing.T) {
 		World: domain.WorldInfo{Name: "soul"},
 		Clusters: []domain.WorldCluster{
 			{Dir: "", ListPath: "/", Docs: []domain.FloorDoc{{Path: "/index.md", Title: "Hub", Status: "published"}}},
-			{Dir: "adr", ListPath: "/adr/", Docs: docs, More: 3},
+			{Dir: "adr", ListPath: "/adr/", Docs: docs},
 		},
 		Edges: []domain.Edge{{From: domain.Ref{World: "soul", Path: "/index.md"}, To: domain.Ref{World: "soul", Path: "/adr/0000.md"}}},
 	}
@@ -265,10 +265,10 @@ func TestMapTool_RendersClustersAndLinks(t *testing.T) {
 		t.Fatalf("unexpected error: %s", res.Content)
 	}
 	for _, want := range []string{
-		"world soul — 12 documents in 2 clusters",
+		"world soul — 9 documents in 2 clusters",
 		"(root) (1):\n  /index.md — Hub [published]",
-		"adr/ (11):",
-		"  /adr/0005.md — ADR 5\n  +5 more under /adr/",
+		"adr/ (8):",
+		"  /adr/0005.md — ADR 5\n  +2 more under /adr/",
 		"links among the mapped documents:\n  /index.md -> /adr/0000.md",
 	} {
 		if !strings.Contains(res.Content, want) {
@@ -282,6 +282,31 @@ func TestMapTool_RendersClustersAndLinks(t *testing.T) {
 	ports.worldMap = domain.WorldMap{Unreadable: true}
 	if res := tool.Execute(context.Background(), call("map", `{}`)); !res.IsError || !strings.Contains(res.Content, "world root is unreadable") {
 		t.Errorf("unreadable map = %+v", res)
+	}
+}
+
+func TestMapTool_HeaderCountsTheCatalog(t *testing.T) {
+	t.Parallel()
+
+	clusters := []domain.WorldCluster{{Dir: "", ListPath: "/", Docs: []domain.FloorDoc{{Path: "/a.md"}, {Path: "/b.md"}}}}
+	for _, tt := range []struct {
+		name string
+		size domain.CatalogSize
+		want string
+	}{
+		{name: "whole catalog read", want: "world soul — 2 documents in 1 clusters\n"},
+		{name: "server reports the total", size: domain.CatalogSize{Truncated: true, Total: 900}, want: "world soul — 900 documents; the top 2 in 1 clusters\n"},
+		{name: "cut without a total", size: domain.CatalogSize{Truncated: true}, want: "world soul — 2+ documents; the top 2 in 1 clusters\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ports := newFakePorts()
+			ports.worldMap = domain.WorldMap{World: domain.WorldInfo{Name: "soul"}, Clusters: clusters, CatalogSize: tt.size}
+			res := (&mapTool{maps: ports, defaultWorld: "soul"}).Execute(context.Background(), call("map", `{}`))
+			if res.IsError || !strings.HasPrefix(res.Content, tt.want) {
+				t.Errorf("header = %q, want prefix %q", res.Content, tt.want)
+			}
+		})
 	}
 }
 

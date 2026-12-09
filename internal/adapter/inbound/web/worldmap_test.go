@@ -325,6 +325,34 @@ func wmDirFixture(dirs map[string]int) domain.WorldMap {
 	return wm
 }
 
+func TestWorldMapCaptionCountsTheCatalog(t *testing.T) {
+	t.Parallel()
+
+	big := map[string]int{"genres": 200, "artists": 30, "works": 10}
+	for _, tt := range []struct {
+		name string
+		dirs map[string]int
+		size domain.CatalogSize
+		want string
+	}{
+		{name: "whole catalog read", dirs: big, want: "· 41 of 241 shown"},
+		{name: "server reports the total", dirs: big, size: domain.CatalogSize{Truncated: true, Total: 900}, want: "· 41 of 900 shown"},
+		{name: "cut without a total", dirs: big, size: domain.CatalogSize{Truncated: true}, want: "· 41 of 241+ shown"},
+		{name: "every read doc shown, more unread", dirs: map[string]int{"works": 4}, size: domain.CatalogSize{Truncated: true, Total: 50}, want: "· 5 of 50 shown"},
+		{name: "small world read whole", dirs: map[string]int{"works": 4}, want: "· 0 unlinked</text>"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			wm := wmDirFixture(tt.dirs)
+			wm.CatalogSize = tt.size
+			svg := string(worldMapRender(wm, func(p string) string { return p }, "", wmOpts{}))
+			if !strings.Contains(svg, tt.want) {
+				t.Errorf("caption missing %q", tt.want)
+			}
+		})
+	}
+}
+
 // Rest state auto-expands the smallest directories within the budget and
 // leaves the big one collapsed as an aggregate that carries its rolled-up
 // edges. Aggregates link to their listing; with an openURL they also carry

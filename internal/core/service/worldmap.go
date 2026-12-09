@@ -15,15 +15,9 @@ import (
 // labeled nodes with a "+N more" aggregate that opens the dir's listing pane.
 // Same MCP-readable channel as the floor (mark_lookup "*") — the projection
 // adds layout, never information (ADR 0005 decision 11).
-const (
-	// worldMapMaxDocs caps the catalog parse; within it the map is 1:1 with
-	// the catalog — a doc that exists but is absent from the map reads as a
-	// bug, so every parsed doc renders as a labeled node.
-	worldMapMaxDocs = 500
-	// worldMapClusterDocs matches the parse cap: no per-cluster truncation.
-	// The "+N more" aggregate now appears only past worldMapMaxDocs.
-	worldMapClusterDocs = worldMapMaxDocs
-)
+
+// worldMapMaxDocs caps the documents a world map reads.
+const worldMapMaxDocs = 500
 
 // worldMapTTL bounds how long a cached world map serves an unfocused pane
 // before it rebuilds — mirrors floorTTL. Without it an unfocused world-map pane
@@ -46,7 +40,7 @@ const worldMapTTL = floorTTL
 // cached, so a transient failure self-heals on the next read.
 func (s *ReadingService) WorldMap(ctx context.Context, world string) (domain.WorldMap, error) {
 	epoch := s.worldMaps.epoch(world)
-	raw, err := s.world.Lookup(ctx, world, domain.LookupQuery{Scope: "/", Query: "*", Limit: worldMapMaxDocs})
+	docs, size, err := s.sampleCatalog(ctx, world, worldMapMaxDocs)
 	if err != nil {
 		// Propagate, never degrade: the reader's identity dying (re-login) and
 		// request cancellation/timeout — a canceled or timed-out read must
@@ -58,10 +52,9 @@ func (s *ReadingService) WorldMap(ctx context.Context, world string) (domain.Wor
 		}
 		return domain.WorldMap{World: domain.WorldInfo{Name: world}, Unreadable: true}, nil
 	}
-	docs := parseCatalogTable(raw.Body, worldMapMaxDocs)
-	clusters := domain.ClusterByDir(docs, worldMapClusterDocs)
+	clusters := domain.ClusterByDir(docs, worldMapMaxDocs)
 
-	wm := domain.WorldMap{World: domain.WorldInfo{Name: world}, Clusters: clusters}
+	wm := domain.WorldMap{World: domain.WorldInfo{Name: world}, Clusters: clusters, CatalogSize: size}
 
 	// Enrichment (best-effort): the reader's world list gives the world's
 	// display identity (its mark:// URL) and the host join and mask for the
