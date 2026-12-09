@@ -270,11 +270,7 @@ type FloorDoc struct {
 type FloorWorld struct {
 	World WorldInfo
 	Docs  []FloorDoc
-	// Truncated marks a catalog larger than the floor's sample, so a count
-	// of Docs reads as "at least".
-	Truncated bool
-	// Total is the world's readable document count; 0 when unreported.
-	Total  int
+	CatalogSize
 	Err    bool
 	Portal bool
 }
@@ -301,6 +297,7 @@ type WorldMap struct {
 	World    WorldInfo
 	Clusters []WorldCluster
 	Edges    []Edge
+	CatalogSize
 	// Unreadable marks a map whose catalog read failed (an old/unreachable
 	// world, a rejected query): the view renders a notice instead of 502'ing,
 	// mirroring the floor tombstoning a single unreadable world.

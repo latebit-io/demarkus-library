@@ -77,25 +77,34 @@ func (t *mapTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.ToolR
 	if wm.Unreadable {
 		return errResult(fmt.Errorf("map: the catalog of world %s is unreadable", world))
 	}
-	total := 0
+	mapped := 0
 	for _, cl := range wm.Clusters {
-		total += len(cl.Docs) + cl.More
+		mapped += len(cl.Docs)
 	}
-	if total == 0 {
+	if mapped == 0 {
 		return nibagent.ToolResult{Content: fmt.Sprintf("World %s holds no documents.\n", world)}
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "world %s — %d documents in %d clusters\n", world, total, len(wm.Clusters))
+	count, atLeast := wm.DocCount(mapped)
+	plus := ""
+	if atLeast {
+		plus = "+"
+	}
+	fmt.Fprintf(&b, "world %s — %d%s documents", world, count, plus)
+	if atLeast || count > mapped {
+		fmt.Fprintf(&b, "; the top %d", mapped)
+	}
+	fmt.Fprintf(&b, " in %d clusters\n", len(wm.Clusters))
 	for _, cl := range wm.Clusters {
 		name := cl.Dir + "/"
 		if cl.Dir == "" {
 			name = "(root)"
 		}
-		fmt.Fprintf(&b, "%s (%d):\n", name, len(cl.Docs)+cl.More)
+		fmt.Fprintf(&b, "%s (%d):\n", name, len(cl.Docs))
 		shown := cl.Docs[:min(len(cl.Docs), mapClusterDocs)]
 		writeFloorDocs(&b, shown)
-		if rest := len(cl.Docs) - len(shown) + cl.More; rest > 0 {
+		if rest := len(cl.Docs) - len(shown); rest > 0 {
 			fmt.Fprintf(&b, "  +%d more under %s\n", rest, cl.ListPath)
 		}
 	}

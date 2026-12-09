@@ -156,8 +156,9 @@ func worldMapRender(wm domain.WorldMap, docURL func(string) string, newURL strin
 	fmt.Fprintf(&b, `<svg class="floor world-map" viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="%s map" data-world="%s"%s>`,
 		width, height, width, height, html.EscapeString(wm.World.Name), html.EscapeString(domain.WorldKey(wm.World.Name)), revealAttr)
 	caption := fmt.Sprintf("%d connected · %d unlinked", linked, len(docs)-linked)
-	if shown := wmShownDocs(items); shown < len(docs) {
-		caption += fmt.Sprintf(" · %d of %d shown", shown, len(docs))
+	count, atLeast := wm.DocCount(len(docs))
+	if shown := wmShownDocs(items); shown < count || atLeast {
+		caption += fmt.Sprintf(" · %d of %s shown", shown, atLeastCount(count, atLeast))
 	}
 	fmt.Fprintf(&b, `<text class="world-map-caption" x="%d" y="22" text-anchor="middle">%s</text>`, width/2, caption)
 

@@ -11,8 +11,7 @@ import (
 
 var errTest = errors.New("test failure")
 
-// A catalog with two directories plus root-level docs, enough rows in one dir
-// to force a "+N more" aggregate at a small cap.
+// A catalog with two directories plus root-level docs.
 const worldMapCatalog = `
 # Lookup matches for "*" in /
 
