@@ -5,6 +5,21 @@ name, a logo, and a stylesheet that retints every page — the reading room and
 the login turnstile alike. No fork, no template edits; everything is runtime
 configuration.
 
+## Printed Atlas
+
+The built-in theme follows the reader’s Light, Dark or Auto choice. It uses
+Newsreader for headings, Instrument Sans for controls and IBM Plex Mono for
+paths. Literata keeps the reading column at its familiar measure. All four
+fonts ship with the library.
+
+The striped planet appears beside the default wordmark and on the sign-in
+page. A custom name without a logo stays text-only. The browser tab uses the
+built-in planet unless the room has its own favicon.
+
+Existing hub and world branding still takes precedence. If an older logo or
+accent persists after an upgrade, check the branding desk for that world.
+Clearing a custom value lets it inherit the next layer.
+
 ## The knobs
 
 | Env var | What it does |
@@ -73,7 +88,7 @@ the `:root` custom properties in `library.css`:
 | Group | Tokens |
 |---|---|
 | Surfaces | `paper`, `ink`, `muted`, `faint` |
-| Type | `font-prose`, `font-ui`, `font-mono` |
+| Type | `font-prose`, `font-display`, `font-ui`, `font-mono` |
 | Signal | `ok`, `warn`, `danger`, `info`, `accent` |
 | Layout | `margin-w`, `gutter` |
 
@@ -254,6 +269,7 @@ dark schemes both:
 
   /* Type */
   --font-prose: Palatino, Georgia, serif;   /* reading text */
+  --font-display: Georgia, serif;           /* headings, spines, world names */
   --font-ui:    system-ui, sans-serif;      /* chrome: nav, dock, badges */
   --font-mono:  ui-monospace, monospace;    /* code, addresses */
 
@@ -262,7 +278,7 @@ dark schemes both:
   --warn: #9a6700;    /* wip */
   --danger: #cf222e;  /* errors, caution callouts */
   --info: #0969da;    /* note callouts, inbound graph edges */
-  --accent: #8250df;  /* important callouts */
+  --accent: light-dark(#e74418, #ff7145); /* active pane, links and graphs */
 
   /* Layout */
   --margin-w: 250px;  /* sidenote margin width */

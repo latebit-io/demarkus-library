@@ -204,7 +204,7 @@ func TestBrandingDeskTokensRoundTrip(t *testing.T) {
 	app, brands := deskApp(t, svc)
 
 	rec := get(app, "/w/soul.demarkus.io/branding")
-	for _, want := range []string{`name="token_paper"`, `name="token_accent"`, `placeholder="light-dark(#f7f3ea, #101418)"`} {
+	for _, want := range []string{`name="token_paper"`, `name="token_accent"`, `name="token_font-display"`, `placeholder="light-dark(#faf9f3, #181917)"`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("desk missing %q", want)
 		}

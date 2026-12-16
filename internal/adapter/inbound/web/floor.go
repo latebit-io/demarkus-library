@@ -55,7 +55,7 @@ func floorSVG(floor domain.Floor, draw floorDraw) template.HTML {
 	}
 	plan := planFloor(floor)
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="floor" viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="%s map">`,
+	fmt.Fprintf(&b, `<svg class="floor" viewBox="0 0 %d %d" width="%d" height="%d" role="group" aria-label="%s map">`,
 		plan.width, plan.height, plan.width, plan.height, template.HTMLEscapeString(draw.terms.UniverseLower()))
 	fmt.Fprintf(&b, `<text class="world-map-caption" x="%d" y="22" text-anchor="middle">%s · %s</text>`,
 		plan.width/2, plural(plan.systems, "world"), plural(plan.portals, "portal"))

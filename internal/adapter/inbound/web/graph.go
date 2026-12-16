@@ -19,7 +19,7 @@ import (
 // The pane and the standalone page that call this live in spatial_panes.go and
 // spatial_handlers.go; the shared drawing primitives in neuron.go.
 const (
-	graphLabel    = 22 // neighbor label length cap
+	graphLabel    = 22 // visible label length cap
 	graphCenterR  = 11
 	graphNodeR    = 6
 	graphTrunk    = 0.3 // trunk length before the arbor branches, as a share of rx
@@ -59,11 +59,10 @@ func graphSVG(n domain.Neighborhood, urlFor, recenterFor func(domain.Ref) string
 	cx, cy := width/2, height/2
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="graph" viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="document neighborhood" data-world="%s">`,
+	fmt.Fprintf(&b, `<svg class="graph" viewBox="0 0 %d %d" width="%d" height="%d" role="group" aria-label="document neighborhood" data-world="%s">`,
 		width, height, width, height, html.EscapeString(domain.WorldKey(n.Center.World)))
 
-	// Place backlinks across the left half (π/2 … 3π/2) and outbound links
-	// across the right half (-π/2 … π/2); a lone node sits at the pole.
+	// Backlinks fill the left arc and outbound links fill the right arc.
 	arc := ellipse{cx: cx, cy: cy, rx: rx, ry: ry}
 	placed := append(arcNodes(in, arc, true), arcNodes(out, arc, false)...)
 
@@ -88,8 +87,9 @@ func graphSVG(n domain.Neighborhood, urlFor, recenterFor func(domain.Ref) string
 	fmt.Fprintf(&b, `<circle class="graph-center soma" data-node="%s" cx="%d" cy="%d" r="%d"/>`,
 		html.EscapeString(n.Center.Path), cx, cy, graphCenterR)
 	nucleus(&b, cx, cy, graphCenterR)
-	fmt.Fprintf(&b, `<text class="graph-center-label" x="%d" y="%d" text-anchor="middle">%s</text>`,
-		cx, cy-graphCenterR-8, html.EscapeString(refTitle(n.Center)))
+	title := refTitle(n.Center)
+	fmt.Fprintf(&b, `<text class="graph-center-label" x="%d" y="%d" text-anchor="middle" aria-label="%s">%s</text>`,
+		cx, cy-graphCenterR-8, html.EscapeString(title), html.EscapeString(trimGraphLabel(title)))
 	// Neighbor nodes.
 	for _, pn := range placed {
 		dir := "in"
@@ -109,11 +109,9 @@ func graphSVG(n domain.Neighborhood, urlFor, recenterFor func(domain.Ref) string
 			html.EscapeString(urlFor(pn.ref)), html.EscapeString(pn.ref.Path), html.EscapeString(domain.WorldKey(pn.ref.World)), recenter)
 		dendrites(&b, somaSpec{x: pn.x, y: pn.y, r: graphNodeR, seed: pn.ref.Path, label: -math.Pi / 2})
 		fmt.Fprintf(&b, `<circle class="%s" cx="%d" cy="%d" r="%d"/>`, html.EscapeString(cls), pn.x, pn.y, graphNodeR)
-		anchor := "middle"
-		if pn.x < cx {
+		anchor := "start"
+		if pn.inbound {
 			anchor = "end"
-		} else if pn.x > cx {
-			anchor = "start"
 		}
 		fmt.Fprintf(&b, `<text class="graph-node-label" x="%d" y="%d" text-anchor="%s">%s</text>`,
 			pn.x, pn.y-graphNodeR-6, anchor, html.EscapeString(trimGraphLabel(refTitle(pn.ref))))
@@ -147,25 +145,21 @@ type placedNode struct {
 }
 
 // arcNodes spreads refs over half of arc: the left half for backlinks, the
-// right half for outbound links. A single node sits on the pole of its side.
+// right half for outbound links. A single node sits at mid-height.
 func arcNodes(refs []domain.Ref, arc ellipse, inbound bool) []placedNode {
 	out := make([]placedNode, 0, len(refs))
 	for j, r := range refs {
-		var frac float64
-		if len(refs) > 1 {
-			frac = float64(j) / float64(len(refs)-1)
-		} else {
-			frac = 0.5
-		}
-		// Sweep top→bottom across the half; mirror to the correct side.
-		angle := -math.Pi/2 + frac*math.Pi
+		// Space labels evenly in height. Half a slot above and below
+		// keeps the two arcs from sharing clickable nodes at the poles.
+		y := (2*float64(j)+1)/float64(len(refs)) - 1
+		x := math.Sqrt(1 - y*y)
 		if inbound {
-			angle = math.Pi - angle
+			x = -x
 		}
 		out = append(out, placedNode{
 			ref:     r,
-			x:       arc.cx + int(float64(arc.rx)*math.Cos(angle)),
-			y:       arc.cy + int(float64(arc.ry)*math.Sin(angle)),
+			x:       arc.cx + int(math.Round(float64(arc.rx)*x)),
+			y:       arc.cy + int(math.Round(float64(arc.ry)*y)),
 			inbound: inbound,
 		})
 	}

@@ -47,3 +47,38 @@ func TestBrowserPaletteSearches(t *testing.T) {
 	b.eval(t, `document.getElementById("palette-scope").click()`)
 	b.waitFor(t, `![...document.querySelectorAll("#palette-results .palette-loc")].some(e => e.textContent.includes("other.io"))`)
 }
+
+// Search can sit over the reader. Tab and Escape belong to the top dialog,
+// then return to the same reader and finally its original pane.
+func TestBrowserSearchOverReader(t *testing.T) {
+	srv := browserServer(t, paneScrollApp(t, graphFixture()))
+	b := launchBrowser(t)
+	b.navigate(t, srv.URL+"/t/w.io/d/a.md/~/w.io/d/b.md")
+	const opener = `.pane.focused a.reader-link[href*="reader="]`
+	b.eval(t, `document.querySelector('`+opener+`').click()`)
+	b.waitFor(t, `document.activeElement.matches(".reader-panel")`)
+	b.key(t, "Tab")
+	b.waitFor(t, `document.activeElement.matches(".reader-close")`)
+	b.eval(t, `document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))`)
+	b.waitFor(t, `document.activeElement.id === "palette-input" && document.querySelector(".reader-backdrop").inert`)
+	b.eval(t, `document.getElementById("palette-scope").focus()`)
+	b.key(t, "Tab")
+	b.waitFor(t, `document.activeElement.closest("#palette")`)
+	b.key(t, "Escape")
+	b.waitFor(t, `document.activeElement.matches(".reader-close") && document.querySelector("main").inert`)
+	b.key(t, "Escape")
+	b.waitFor(t, `document.activeElement.matches('`+opener+`') && !document.querySelector("main").inert`)
+}
+
+func TestBrowserSearchFromDesk(t *testing.T) {
+	app, _ := deskApp(t, &fakeReading{})
+	srv := browserServer(t, app)
+	b := launchBrowser(t)
+	for _, path := range []string{"/w/w.io/new", "/w/w.io/branding"} {
+		b.navigate(t, srv.URL+path)
+		b.eval(t, `document.querySelector(".nav-search").click()`)
+		b.waitFor(t, `document.activeElement.id === "palette-input"`)
+		b.key(t, "Escape")
+		b.waitFor(t, `document.activeElement.matches(".nav-search") && !document.querySelector("main").inert`)
+	}
+}

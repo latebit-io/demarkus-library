@@ -33,6 +33,35 @@ func TestGraphSVGRendersNeighborhood(t *testing.T) {
 	}
 }
 
+func TestGraphLongCenterLabel(t *testing.T) {
+	title := strings.Repeat("W", graphLabel+20)
+	n := domain.Neighborhood{
+		Center: domain.Ref{World: "soul", Path: "/" + title + ".md"},
+		Out:    []domain.Ref{{World: "soul", Path: "/next.md"}},
+	}
+	svg := string(graphSVG(n, func(r domain.Ref) string { return r.Path }, nil, nil))
+	if !strings.Contains(svg, `aria-label="`+title+`">`+trimGraphLabel(title)+`</text>`) {
+		t.Error("the center needs a short label on the drawing and its full name for the heading")
+	}
+}
+
+func TestGraphArcsLeaveRoomForEveryLink(t *testing.T) {
+	for count := 1; count <= graphMaxSide; count++ {
+		refs := make([]domain.Ref, count)
+		ry := min(max(graphMinRy, count*graphNodeVGap/2), graphMaxRy)
+		arc := ellipse{rx: int(float64(ry) * graphRatio), ry: ry}
+		left, right := arcNodes(refs, arc, true), arcNodes(refs, arc, false)
+		for i := range refs {
+			if left[i].x >= -graphNodeR || right[i].x <= graphNodeR {
+				t.Errorf("%d neighbors: the two arcs share a target at row %d", count, i)
+			}
+			if i > 0 && right[i].y-right[i-1].y < graphNodeVGap-1 {
+				t.Errorf("%d neighbors: labels crowd together at row %d", count, i)
+			}
+		}
+	}
+}
+
 func TestGraphSVGEmptyNeighborhood(t *testing.T) {
 	n := domain.Neighborhood{Center: domain.Ref{World: "soul", Path: "/lonely.md"}}
 	svg := string(graphSVG(n, func(_ domain.Ref) string { return "" }, nil, nil))

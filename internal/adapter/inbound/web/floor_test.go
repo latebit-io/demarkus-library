@@ -377,7 +377,7 @@ func TestRootOpensLibrarianBesideFloor(t *testing.T) {
 	}
 	body := get(app, "/t/u/~/a?focus=0").Body.String()
 	for _, want := range []string{
-		`<p class="ask-intro-title">Ask Librarian</p>`,
+		`<p class="ask-intro-title">Ask the librarian</p>`,
 		`class="ask-form"`,
 		`<a class="dock-link" href="/t/u/~/a">librarian</a>`,
 	} {
@@ -388,9 +388,9 @@ func TestRootOpensLibrarianBesideFloor(t *testing.T) {
 	if strings.Contains(body, `class="pane spine"`) || strings.Contains(body, " autofocus") {
 		t.Error("the librarian beside the floor collapsed, or took the cursor from the floor")
 	}
-	// A pane outside any world has no world chip to show.
-	if strings.Contains(body, `<span class="dock-world"></span>`) {
-		t.Error("dock drew an empty world chip")
+	// The first link already says "universe", and the librarian has no world.
+	if strings.Contains(body, `<span class="dock-world">`) || !strings.Contains(body, `>universe</a>`) {
+		t.Error("the home trail should show one universe link without a duplicate or empty world chip")
 	}
 }
 

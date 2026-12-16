@@ -46,6 +46,9 @@ func TestLinkifyCatalogPaths(t *testing.T) {
 		`<tr><td>/plans/universe-library.md</td><td>0.70</td><td>Universe Library</td></tr>` +
 		`</tbody></table>`
 	out := linkifyCatalogPaths(in, "soul")
+	if !strings.Contains(out, `<table class="catalog">`) {
+		t.Errorf("catalog table missing its layout class: %s", out)
+	}
 	if !strings.Contains(out, `<td><a href="/w/soul/d/plans/universe-library.md">/plans/universe-library.md</a></td>`) {
 		t.Errorf("path cell not linkified: %s", out)
 	}

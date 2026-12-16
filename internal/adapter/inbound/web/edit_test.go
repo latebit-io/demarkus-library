@@ -49,6 +49,7 @@ func TestEditFormPrefills(t *testing.T) {
 		`action="/w/soul.demarkus.io/edit/adr/0007.md"`,
 		`data-copy="mark://soul.demarkus.io/adr/0007.md"`, // copy affordance (#94)
 		`name="version" value="7"`,
+		`aria-label="Document markdown"`,
 		`name="title" value="ADR 7"`,
 		`value="adr, decision"`,     // tags input
 		`# ADR 7`,                   // body in the textarea
@@ -181,7 +182,7 @@ func TestNewFormCreateMode(t *testing.T) {
 	for _, want := range []string{
 		`action="/w/root/new"`,        // create posts to /new, no path in the action
 		`name="path" value="/plans/"`, // path field pre-filled from ?dir
-		`>create</button>`,            // create-mode button label
+		`>Create</button>`,            // create-mode button label
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("new form missing %q", want)

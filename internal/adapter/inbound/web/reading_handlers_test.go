@@ -350,6 +350,23 @@ func TestPaletteRendersPartialLookupWarning(t *testing.T) {
 	}
 }
 
+func TestSearchWithoutQueryRendersIndexWithMetadata(t *testing.T) {
+	svc := &fakeReading{doc: domain.Document{
+		Path: "/index.md", Title: "Team index", HTML: "<p>Welcome</p>",
+		Status: "accepted", Version: "7", Modified: "2026-12-01",
+	}}
+	rec := get(readingApp(t, svc), "/w/soul.demarkus.io/search")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("empty search returned %d, want the index", rec.Code)
+	}
+	for _, want := range []string{"Team index", "<p>Welcome</p>", `<details class="meta-fold">`,
+		`href="/w/soul.demarkus.io/versions/index.md">7</a>`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("standalone index missing %q", want)
+		}
+	}
+}
+
 func TestPaletteNonHtmxDegradesToSearch(t *testing.T) {
 	// No JS / direct hit: the palette is an enhancement, so it redirects to the
 	// durable server-rendered /search surface.

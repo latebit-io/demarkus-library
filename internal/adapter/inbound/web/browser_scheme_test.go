@@ -5,6 +5,7 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -159,6 +160,35 @@ func TestBrowserNavFitsNarrowScreen(t *testing.T) {
 				.filter(el => el.getBoundingClientRect().right > edge + 0.5).map(el => el.className || el.tagName); })()`)
 		if got, ok := off.([]any); !ok || len(got) != 0 {
 			t.Errorf("nav items past the right edge at %dpx: %v", width, off)
+		}
+	}
+}
+
+// A long identifier can appear in the title, prose and inline code of the
+// same note. None should make its pane scroll sideways once the fonts settle.
+func TestBrowserReadingPaneFitsLongText(t *testing.T) {
+	id := strings.Repeat("longIdentifier", 16)
+	svc := &fakeReading{docs: map[string]domain.Document{
+		"/index.md": {Path: "/index.md", Title: "Start", HTML: "<p>Start here.</p>"},
+		"/note.md":  {Path: "/note.md", Title: id, HTML: "<p>" + id + "</p><p><code>" + id + "</code></p>"},
+	}}
+	srv := browserServer(t, paneScrollApp(t, svc))
+	b := launchBrowser(t)
+	for _, scheme := range []string{"light", "dark"} {
+		b.emulateScheme(t, scheme)
+		b.navigate(t, srv.URL+"/t/w.io/d/index.md/~/w.io/d/note.md")
+		b.waitFor(t, `document.querySelector("nav .brand-mark use").getBBox().width > 0`)
+		b.eval(t, `document.fonts.ready.then(() => true)`)
+		if missing := b.eval(t, `(() => {
+			const loaded = new Set([...document.fonts].filter(f => f.status === "loaded").map(f => f.family.replaceAll('"', "")));
+			return ["Newsreader", "Literata", "Instrument Sans", "IBM Plex Mono"].filter(f => !loaded.has(f)).join(", ");
+		})()`); missing != "" {
+			t.Errorf("%s: missing reading room fonts: %v", scheme, missing)
+		}
+		for _, sel := range []string{".pane.focused", ".pane.focused .pane-head", ".pane.focused .doc-body"} {
+			if b.eval(t, `(() => { const el = document.querySelector("`+sel+`"); return el && el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1 })()`) != true {
+				t.Errorf("%s: long text does not fit %s", scheme, sel)
+			}
 		}
 	}
 }

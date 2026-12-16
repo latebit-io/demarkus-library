@@ -597,8 +597,23 @@
   // and browser Back all close it server-side. Esc is the expected reader
   // gesture; rather than pull in _hyperscript for one keybinding, click the
   // close link (hx-boost intercepts the bubbled click, so it stays a swap).
+  // A page swap replaces both the panel and its trigger. Recover the opener
+  // by its URL so Escape returns to the right pane, even in a long trail.
+  var readerReturn = "";
+  function syncReader() {
+    var reader = document.querySelector(".reader-backdrop");
+    if (reader) {
+      readerReturn = location.href.split("#")[0];
+      isolate(reader);
+      reader.querySelector(".reader-panel").focus({ preventScroll: true });
+    } else if (readerReturn) {
+      var link = Array.from(document.querySelectorAll("a.reader-link")).find(function (a) { return a.href === readerReturn; });
+      readerReturn = "";
+      if (link) link.focus({ preventScroll: true });
+    }
+  }
   document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape") return;
+    if (e.key !== "Escape" || shown(palette())) return;
     var close = document.querySelector(".reader-panel a.reader-close");
     if (close) close.click();
   });
@@ -610,17 +625,22 @@
   // move an arrow selection. No fetch, no JSON, no client state — and it
   // degrades to the /search link the nav already points at.
   function palette() { return document.getElementById("palette"); }
-  function openPalette() {
+  function openPalette(trigger) {
     var p = palette();
     if (!p) return;
     hideOverlay(openOverlay());
+    p._restoreFocus = trigger || document.activeElement;
+    isolate(p);
     p.hidden = false;
     var input = document.getElementById("palette-input");
     if (input) { input.value = ""; input.focus(); }
   }
   function closePalette() {
     var p = palette();
-    if (p) p.hidden = true;
+    if (!shown(p)) return;
+    p.hidden = true;
+    document.getElementById("palette-selection").textContent = "";
+    restoreFocus(p);
   }
   function movePaletteSel(delta) {
     var rows = Array.prototype.slice.call(
@@ -633,15 +653,17 @@
     if (i === -1) i = delta > 0 ? 0 : rows.length - 1;
     else i = (i + delta + rows.length) % rows.length;
     rows[i].classList.add("sel");
+    document.getElementById("palette-selection").textContent = rows[i].innerText;
     rows[i].scrollIntoView({ block: "nearest" });
   }
   // The nav "Search" link is a real /search href; with JS it opens the overlay.
   document.addEventListener("click", function (e) {
     var link = e.target.closest && e.target.closest("a.nav-search");
-    if (link) { e.preventDefault(); openPalette(); }
+    if (link && palette()) { e.preventDefault(); openPalette(link); }
+    if (e.target === palette()) closePalette();
   });
   document.addEventListener("keydown", function (e) {
-    if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) {
+    if (palette() && (e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) {
       e.preventDefault();
       var p = palette();
       if (p && p.hidden) openPalette(); else closePalette();
@@ -653,7 +675,7 @@
     else if (e.key === "ArrowDown") { e.preventDefault(); movePaletteSel(1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); movePaletteSel(-1); }
     else if (e.key === "Enter") {
-      var sel = document.querySelector("#palette-results a.sel");
+      var sel = e.target.id === "palette-input" && document.querySelector("#palette-results a.sel");
       if (sel) { e.preventDefault(); sel.click(); }
     }
   });
@@ -685,18 +707,29 @@
     inertBackground.forEach(function (el) { el.inert = false; });
     inertBackground = [];
   }
-  function showOverlay(el, restore) {
-    if (!el) return;
-    var previous = openOverlay();
-    var returnTo = previous ? previous._restoreFocus : restore || document.activeElement;
-    if (previous && previous !== el) { hideOverlay(previous); finishHide(previous); }
+  // Only the top dialog owns the keyboard. Search and graphs can both
+  // open over the server-rendered reader or metadata panel.
+  function isolate(el) {
     releaseBackground();
+    if (!el) return;
     Array.from(document.body.children).forEach(function (child) {
       if (child !== el && !child.inert && !child.matches("script, style, link")) {
         child.inert = true;
         inertBackground.push(child);
       }
     });
+  }
+  function restoreFocus(el) {
+    isolate(document.querySelector(".reader-backdrop"));
+    var r = el._restoreFocus;
+    if (r && r.isConnected && r.focus) r.focus({ preventScroll: true });
+  }
+  function showOverlay(el, restore) {
+    if (!el) return;
+    var previous = openOverlay();
+    var returnTo = previous ? previous._restoreFocus : restore || document.activeElement;
+    if (previous && previous !== el) { hideOverlay(previous); finishHide(previous); }
+    isolate(el);
     clearTimeout(el._closing); // re-summoned mid-fade: keep it open
     el.classList.remove("closing");
     el._restoreFocus = returnTo;
@@ -715,9 +748,7 @@
     stopGraph();
     stopMotion();
     endPan(false);
-    releaseBackground();
-    var r = el._restoreFocus;
-    if (r && r.isConnected && r.focus) r.focus();
+    restoreFocus(el);
     if (calm.matches) { finishHide(el); return; }
     el.classList.add("closing");
     el._closing = setTimeout(function () { finishHide(el); }, overlayFade);
@@ -735,12 +766,13 @@
   // dismisses the reader underneath it. Filter Escape clears its query first.
   document.addEventListener("keydown", function (e) {
     var overlay = openOverlay();
-    if (!overlay) return;
-    if (e.key === "Escape" && !(e.target.matches(".map-filter") && e.target.value)) {
+    if (overlay && e.key === "Escape" && !(e.target.matches(".map-filter") && e.target.value)) {
       e.preventDefault(); e.stopPropagation(); hideOverlay(overlay); return;
     }
     if (e.key !== "Tab") return;
-    var stops = Array.from(overlay.querySelectorAll("a[href], button, input, [tabindex]"))
+    if (!overlay) overlay = shown(palette()) ? palette() : document.querySelector(".reader-panel");
+    if (!overlay) return;
+    var stops = Array.from(overlay.querySelectorAll("a[href], button, input, summary, [tabindex]"))
       .filter(function (el) { return el.getAttribute("tabindex") !== "-1" && !el.disabled && el.getClientRects().length; });
     var index = stops.indexOf(document.activeElement);
     if (!stops.length) { e.preventDefault(); return; }
@@ -885,6 +917,7 @@
   }
   function renderCrumbs(g) {
     var walk = g.overlay._walk || [], nav = g.overlay.querySelector(".graph-crumbs");
+    g.title.title = g.title.textContent;
     nav.hidden = !walk.length;
     nav.replaceChildren();
     walk.forEach(function (step, i) {
@@ -945,7 +978,7 @@
     var g = graphParts();
     if (!g || !g.canvas.contains(svg)) return;
     var centre = svg.querySelector(".graph-center-label");
-    if (centre) g.title.textContent = centre.textContent;
+    if (centre) g.title.textContent = centre.getAttribute("aria-label") || centre.textContent;
     renderCrumbs(g);
   }
   document.addEventListener("click", function (e) {
@@ -1416,7 +1449,7 @@
     if (fit) {
       var percent = Math.round(st.base[2] / w.box[2] * 100) + "%";
       if (fit.textContent !== percent) fit.textContent = percent;
-      fit.setAttribute("aria-label", "Fit graph (current zoom " + percent + ")");
+      fit.setAttribute("aria-label", percent + " zoom, fit graph");
     }
     wmHoldK(svg, w.k);
   }
@@ -1740,6 +1773,7 @@
     showSpineProgress();
     scan(document.body);
     syncSchemeSwitch();
+    syncReader();
     showFocus();
   });
   // The browser's own jump to a loaded #fragment lands by the load event
@@ -1759,7 +1793,7 @@
   document.addEventListener("htmx:after:settle", function (e) {
     var t = e.target;
     if (t === document.body) {
-      restorePositions(); showAllProgress(); showSpineProgress(); adoptSavedScheme(); syncSchemeSwitch();
+      restorePositions(); showAllProgress(); showSpineProgress(); adoptSavedScheme(); syncSchemeSwitch(); syncReader();
     }
     scan(t);
     if (t === document.body ||

@@ -11,35 +11,47 @@
 @font-face { font-family: Literata; font-style: italic; font-weight: 200 900;
              font-display: swap; src: url(/static/vendor/fonts/literata-italic.woff2) format("woff2"); }
 
-/* The Tufte pane (ADR 0005, R1): ~60ch reading column + working margin.
-   The default room is e-paper: grey paper, graphite ink, no shadows or
-   gradients. Color is reserved for signal, in muted color-e-ink tones. */
+/* The display, UI and monospace faces match demarkus.io. The reading face
+   still sets the 60ch measure and the width of the trail. */
+@font-face { font-family: Newsreader; font-weight: 200 800; font-display: swap;
+             src: url(/static/vendor/fonts/newsreader.woff2) format("woff2"); }
+@font-face { font-family: "Instrument Sans"; font-weight: 400 700; font-display: swap;
+             src: url(/static/vendor/fonts/instrument-sans.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: swap;
+             src: url(/static/vendor/fonts/ibm-plex-mono.woff2) format("woff2"); }
+
 :root {
   color-scheme: light dark;
   --margin-w: 250px;
   --gutter: 2.5rem;
-  --paper: light-dark(#e9e8e3, #1c1c1a);
-  --ink: light-dark(#1f1f1d, #d8d6ce);
-  --faint: light-dark(#1f1f1d24, #d8d6ce26);
-  --muted: light-dark(#1f1f1da3, #d8d6ce99);
-  /* Type + signal tokens: every font and signal color routes through
-     these so an operator's /theme/site.css (DEMARKUS_THEME_CSS) can
-     rebrand the room by overriding :root alone. */
+  --paper: light-dark(#faf9f3, #181917);
+  --ink: light-dark(#1c1d19, #f2ede1);
+  --muted: light-dark(#616159, #adafa4);
+  --faint: light-dark(#d8d7cc, #393b36);
   --font-prose: Literata, Charter, 'Bitstream Charter', 'Sitka Text', Cambria, Georgia, serif;
-  --font-ui: Literata, Charter, Georgia, serif;
-  --font-graph: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-  --ok: light-dark(#45623f, #93b08a);
-  --warn: light-dark(#86632a, #cba766);
-  --danger: light-dark(#8f3a33, #d68c82);
-  --info: light-dark(#3d5670, #92aac5);
-  --accent: light-dark(#5d4a6c, #ae9bbd);
-  /* Derived, not tokens: they follow whatever ink/paper a theme sets. */
-  --rule: color-mix(in srgb, var(--ink) 30%, transparent);
-  --wash: color-mix(in srgb, var(--ink) 6%, transparent);
-  /* The dither: e-paper has no translucency, so a scrim is a dot screen. */
-  --halftone: radial-gradient(color-mix(in srgb, var(--ink) 42%, transparent) .75px, transparent 1.15px) 0 0 / 4px 4px;
-  --scrim: var(--halftone), color-mix(in srgb, var(--paper) 45%, transparent); /* behind every overlay */
+  --font-display: Newsreader, var(--font-prose);
+  --font-ui: "Instrument Sans", system-ui, sans-serif;
+  --font-graph: var(--font-ui);
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ok: light-dark(#35603d, #a6ca9e);
+  --warn: light-dark(#845516, #e0bc71);
+  --danger: light-dark(#973335, #ffa9a5);
+  --info: light-dark(#285975, #96c7e6);
+  --accent: light-dark(#e74418, #ff7145);
+
+  /* Derive text and surfaces from the operator's colors. The accent needs
+     more contrast on small labels than it does on rules and graph nodes. */
+  --accent-ink: color-mix(in srgb, var(--accent) 71%, var(--ink));
+  --highlight: light-dark(color-mix(in srgb, var(--accent) 9%, var(--paper)),
+                          color-mix(in srgb, var(--accent) 19%, var(--paper)));
+  --text: light-dark(color-mix(in srgb, var(--ink) 94%, var(--paper)),
+                     color-mix(in srgb, var(--ink) 89%, var(--paper)));
+  --rule: color-mix(in srgb, var(--ink) 32%, var(--paper));
+  --wash: color-mix(in srgb, var(--ink) 6%, var(--paper));
+  --linen: color-mix(in srgb, var(--ink) 3.5%, var(--paper));
+  --card: color-mix(in srgb, var(--paper) 97%, white);
+  --scrim: light-dark(rgb(34 32 24 / .28), rgb(6 7 5 / .55));
+  accent-color: var(--accent-ink);
 }
 /* The nav switch (scheme.go). :root's weight, so a theme setting color-scheme
    itself, linked later, still wins. */
@@ -51,77 +63,86 @@ body { margin: 0 auto; padding: 1.5rem 1.25rem 4rem;
        font: 18px/1.62 var(--font-prose);
        font-optical-sizing: auto; font-kerning: normal;
        -webkit-font-smoothing: antialiased; }
-::selection { background: color-mix(in srgb, var(--ink) 20%, transparent); }
-:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 2px; }
-/* Doors that do not fit wrap to a second row, flush right like the first,
-   rather than running off a narrow screen. */
+::selection { background: var(--highlight); color: var(--ink); }
+:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; border-radius: 2px; }
+
+/* The host can wrap on its own row without pushing the controls offscreen. */
 nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem .6rem;
-      align-items: baseline; margin-bottom: 2rem;
-      padding-bottom: .7rem; border-bottom: 1px solid var(--rule); }
-nav a.brand { font-weight: 600; text-decoration: none; white-space: nowrap; color: inherit;
-              letter-spacing: -.005em; margin-right: .4rem; }
-nav a.brand img { height: 1.15em; vertical-align: -.2em; margin-right: .45rem; }
-nav .world { font-size: .8rem; color: var(--muted); flex: 1; }
+      align-items: baseline; margin-bottom: 2rem; font-family: var(--font-ui);
+      padding-bottom: .7rem; border-bottom: 1px solid var(--ink); }
+nav a.brand { font: 640 1.32rem/1.15 var(--font-ui); text-decoration: none; color: inherit;
+              letter-spacing: -.049em; margin-right: .4rem; overflow-wrap: anywhere; }
+nav a.brand img, nav .brand-mark { height: 1.4em; vertical-align: -.37em; margin-right: .38em; }
+.brand-mark { width: 1.4em; color: var(--ink); }
+nav .world { font: .755rem/1.4 var(--font-mono); color: var(--muted); flex: 1 0 9rem; overflow-wrap: anywhere; }
 nav .user { font-size: .78rem; color: var(--muted); font-family: var(--font-ui);
             white-space: nowrap; }
 nav form { margin: 0; }
-button.signout { font: inherit; font-size: .8rem; padding: .25rem .65rem;
-      border: 1px solid var(--rule); border-radius: 3px; background: transparent;
-      color: inherit; cursor: pointer; white-space: nowrap; }
-button.signout:hover { border-color: var(--ink); }
+.nav-key, button.signout, form.scheme button {
+      font: 540 .82rem/1.62 var(--font-ui); padding: .2rem .55rem; cursor: pointer;
+      color: var(--text); background: transparent; text-decoration: none; white-space: nowrap;
+      border: 1px solid var(--faint); border-radius: 2px; }
+.nav-key:hover, button.signout:hover, form.scheme button:hover {
+      color: var(--accent-ink); background: var(--linen); border-color: var(--rule); }
 nav form.scheme { display: flex; }
 nav form.scheme[hidden] { display: none; }
-form.scheme button { font: .82rem var(--font-ui); padding: .2rem .5rem; cursor: pointer;
-      border: 1px solid var(--rule); background: transparent; color: var(--muted);
-      white-space: nowrap; }
+form.scheme button { padding-inline: .5rem; text-transform: capitalize; border-radius: 0; }
 form.scheme button + button { border-left: 0; }
 form.scheme button:first-of-type { border-radius: 3px 0 0 3px; }
 form.scheme button:last-of-type { border-radius: 0 3px 3px 0; }
-form.scheme button:hover { color: var(--ink); }
-form.scheme button[aria-pressed="true"] { color: var(--ink); background: var(--wash); }
+form.scheme button[aria-pressed="true"] { color: var(--paper); background: var(--ink); border-color: var(--ink); }
+form.scheme button:focus-visible { z-index: 1; }
 @media (max-width: 640px) { .scheme-word { display: none; } }
 
 /* ── The pane: body column + margin ─────────────────────────────── */
 .doc-pane { display: grid; grid-template-columns: minmax(0, 60ch) var(--margin-w);
             column-gap: var(--gutter); }
-.doc-body { grid-column: 1; counter-reset: sidenote; container-type: inline-size; }
+.doc-body { grid-column: 1; color: var(--text); counter-reset: sidenote; container-type: inline-size;
+            overflow-wrap: anywhere; }
 .doc-margin { grid-column: 2; font-family: var(--font-ui); }
 header.doc .meta { font-size: .8rem; color: var(--muted); }
 header.doc .meta a, .doc-margin a { color: inherit; }
-h1 { font-size: 2rem; font-weight: 560; line-height: 1.15; letter-spacing: -.012em;
-     margin: 0 0 1.2rem; text-wrap: balance; }
-h2 { font-size: 1.35rem; font-weight: 480; font-style: italic; line-height: 1.3;
-     margin: 2.2rem 0 .6rem; text-wrap: balance; }
-h3 { font-size: 1.08rem; font-weight: 620; line-height: 1.35; margin: 1.6rem 0 .4rem; }
-/* Links read as ink, not hue: e-paper has one color, so the underline
-   carries the affordance and thickens under the pointer. */
+h1, h2, h3, h4 { color: var(--ink); overflow-wrap: anywhere; }
+h1, h2 { font-family: var(--font-display); text-wrap: balance; }
+h1 { font-size: 2.3rem; font-weight: 490; line-height: 1; letter-spacing: -.036em;
+     margin: 0 0 1.2rem; }
+h2 { font-size: 1.62rem; font-weight: 505; line-height: 1.085; letter-spacing: -.023em;
+     margin: 2.2rem 0 .6rem; }
+h3 { font: 600 1.1rem/1.35 var(--font-ui); letter-spacing: -.018em; margin: 1.6rem 0 .4rem; }
 a { color: inherit; text-decoration-color: var(--rule); text-decoration-thickness: 1px;
     text-underline-offset: 3px; }
 a:hover { text-decoration-color: currentColor; }
+:where(.doc-body[data-mark] :is(p, li, dd, td, blockquote)) a {
+    color: var(--ink); text-underline-offset: .19em;
+    text-decoration-color: color-mix(in srgb, var(--accent-ink) 52%, transparent); }
+:where(.doc-body[data-mark] :is(p, li, dd, td, blockquote)) a:hover,
+.doc-margin a:hover, .pane-head a:hover { color: var(--accent-ink); text-decoration-color: currentColor; }
+.doc-body :is(ul,ol):not([class]) > li::marker { color: var(--muted); }
 .doc-body p, .doc-body li { text-wrap: pretty; hanging-punctuation: first; }
 .doc-body p { hyphens: auto; }
 /* Link text is often a path or a name; a soft hyphen in it reads as part of it. */
 .doc-body p a { hyphens: manual; }
 .doc-body img { max-width: 100%; height: auto; }
 .doc-body blockquote { margin: 1.2rem 0; padding: 0 0 0 1.1rem;
-                       border-left: 2px solid var(--rule); color: var(--muted); }
+                       border-left: 2px solid var(--accent); color: var(--muted); }
 /* A thematic break is a scene break: set it as a book does. */
 .doc-body hr { border: 0; margin: 2rem 0; text-align: center; line-height: 1; }
-.doc-body hr::before { content: "⁂"; color: var(--muted); font-size: 1.1rem; }
+.doc-body hr::before { content: "⁂"; color: var(--accent-ink); font-size: 1.1rem; }
 /* A section opened by #fragment lands with air above it (islands.js reads this). */
 .doc-body :is(h1, h2, h3, h4, h5, h6)[id] { scroll-margin-top: .6rem; }
 
 /* ── Pinned metadata block: the trust signals, sticky at margin top.
       Solid paper background + z-index so floated sidenotes slide under
       it rather than colliding when it is stuck mid-scroll. ─────── */
-.doc-meta { position: sticky; top: 1rem; font-size: .75rem; line-height: 1.5;
+.doc-meta { position: sticky; top: 1rem; font-size: .75rem; line-height: 1.5; overflow-wrap: anywhere;
             background: var(--paper); z-index: 1;
-            border-top: 2px solid var(--ink); padding-top: .6rem; }
+            border-top: 2px solid var(--accent); padding-top: .6rem; }
 .doc-meta > * { margin: 0 0 .7rem; }
-.status { display: inline-block; font-size: .78rem; font-weight: 600; line-height: 1.2;
-          font-variant-caps: all-small-caps; letter-spacing: .05em;
+.status { display: inline-block; font: 600 .65rem/.94rem var(--font-ui);
+          text-transform: uppercase; letter-spacing: .045em;
           padding: .12rem .5rem .18rem; border: 1px solid var(--muted);
-          border-radius: 3px; color: var(--muted); }
+          border-radius: 2px; color: var(--muted); }
+.status:is(.status-wip, .status-accepted) { background: color-mix(in srgb, currentColor 7%, transparent); }
 .status-wip      { color: var(--warn); border-color: currentColor; }
 .status-accepted { color: var(--ok); border-color: currentColor; }
 .status-archived { color: var(--muted); border-style: dashed; text-decoration: line-through; }
@@ -129,11 +150,11 @@ ul.tags { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .3r
 ul.tags a { color: var(--muted); }
 /* Each group is its own <dl>; a shared floor on the key column lines their
    values up, and only an unusually long key widens its own group. */
-.doc-meta dl { display: grid; grid-template-columns: minmax(6.5em, max-content) 1fr; gap: .1rem .6rem; }
-.doc-meta dt { color: var(--muted); }
-.doc-meta dd { margin: 0; overflow-wrap: anywhere; }
-.doc-meta .meta-head, .pulse-head { font-size: .8rem; font-weight: 600; letter-spacing: .05em;
-                       font-variant-caps: all-small-caps; color: var(--muted); margin: 0 0 .35rem; }
+.doc-meta dl { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: .1rem .6rem; }
+.doc-meta dt { min-width: 6.5em; color: var(--muted); }
+.doc-meta dd { margin: 0; }
+.doc-meta .meta-head, .pulse-head { font: .68rem/1.5 var(--font-mono); letter-spacing: .055em;
+                       text-transform: uppercase; color: var(--muted); margin: 0 0 .35rem; }
 .doc-meta .okf > * { margin: 0 0 .5rem; }
 .doc-meta .okf > :last-child { margin-bottom: 0; }
 /* The catalog-record fold: a <details> in the meta-head register. Closed
@@ -159,7 +180,8 @@ ul.tags a { color: var(--muted); }
 .ask-reset button, button.copy-mark { padding: .15rem; border: 0; background: transparent;
       color: inherit; cursor: pointer; line-height: 0; border-radius: 3px; }
 .ask-reset button:hover, .ask-reset button:focus-visible,
-button.copy-mark:hover, button.copy-mark:focus-visible { color: var(--ink); background: var(--wash); }
+button.copy-mark:hover, button.copy-mark:focus-visible { color: var(--accent-ink); background: var(--highlight); }
+button.copy-mark.copied { color: var(--ok); }
 button.copy-mark { display: inline-flex; vertical-align: middle; margin-left: .35rem; color: var(--muted); }
 button.copy-mark[hidden] { display: none; } /* inline-flex would override the UA's [hidden] */
 button.copy-mark svg, .diagram-pop svg { width: .95rem; height: .95rem; fill: none; stroke: currentColor;
@@ -197,8 +219,27 @@ table { border-collapse: collapse; margin: 1.5rem 0; font-size: .9em;
 thead th { border-bottom: 1px solid var(--ink); }
 th, td { text-align: left; padding: .35rem .8rem .35rem 0; border: none; }
 
+/* Catalog columns are Path, Importance, Title and Tags. Long tag lists
+   should wrap without squeezing a score or its heading onto several lines. */
+table.catalog { width: 100%; font: .87rem/1.45 var(--font-ui); font-variant-numeric: tabular-nums; }
+.catalog th { font-size: .78rem; font-weight: 600; overflow-wrap: normal; }
+.catalog th:first-child { width: 26%; }
+.catalog th:nth-child(2) { width: 1%; }
+.catalog th:nth-child(3) { width: 28%; }
+.catalog td { vertical-align: top; padding-block: .65rem; }
+.catalog td:first-child { font: .77rem/1.6 var(--font-mono); }
+.catalog td:first-child a { color: var(--accent-ink); }
+.catalog td:nth-child(2) { text-align: center; }
+.catalog td:nth-child(n+4) { font-size: .79rem; color: var(--muted); }
+.catalog :is(th,td):last-child { padding-right: 0; }
+.catalog tbody tr + tr { border-top: 1px solid var(--faint); }
+.catalog tbody tr:is(:hover, :focus-within) { background: var(--linen); }
+
 pre { background: var(--wash); padding: .8rem .9rem; overflow-x: auto; border-radius: 3px;
       border: 1px solid var(--faint); font-size: .8rem; line-height: 1.5; }
+/* Plain code has no keyboard scroller. Highlighted blocks keep their
+   focusable horizontal viewport and diagrams keep their own sizing. */
+pre:not(.chroma, .mermaid) { white-space: pre-wrap; overflow-wrap: anywhere; }
 code { font-family: var(--font-mono); font-size: .88em; }
 /* A rendered mermaid block (islands.js) holds the button that pops its
    drawing into the diagram overlay; it reveals like the copy button above. */
@@ -207,7 +248,7 @@ pre.mermaid { position: relative; }
         border: 1px solid var(--rule); border-radius: 3px; background: var(--paper); color: var(--muted);
         cursor: pointer; }
 .diagram-pop:hover, .diagram-pop:focus-visible { color: var(--ink); border-color: var(--ink); }
-.doc-body :not(pre) > code { background: var(--wash); border-radius: 2px; padding: .05em .28em; }
+.doc-body :not(pre) > code { color: var(--ink); background: var(--wash); border-radius: 2px; padding: .05em .28em; }
 /* GFM alerts (markdown adapter emits .callout structure; colors are
    GitHub's palette via light-dark(), tracking color-scheme above). */
 .callout { border-left: 3px solid var(--faint); padding: .1rem 1rem; margin: 1.2rem 0;
@@ -220,7 +261,7 @@ pre.mermaid { position: relative; }
 .callout-tip       { border-color: var(--ok); }
 .callout-tip       .callout-title { color: var(--ok); }
 .callout-important { border-color: var(--accent); }
-.callout-important .callout-title { color: var(--accent); }
+.callout-important .callout-title { color: var(--accent-ink); }
 .callout-warning   { border-color: var(--warn); }
 .callout-warning   .callout-title { color: var(--warn); }
 .callout-caution   { border-color: var(--danger); }
@@ -254,10 +295,10 @@ main.canvas { display: flex; align-items: flex-start; gap: 1.25rem;
 /* The margin is an attribute of attention: a body-only parent hides
    its sidenotes (their float would bleed into the neighboring pane). */
 .pane.body .sidenote { display: none; }
-.pane-head { font-family: var(--font-ui); font-size: .72rem;
+.pane-head { font: 485 .72rem/1.62 var(--font-ui); overflow-wrap: anywhere;
              color: var(--muted); margin-bottom: .8rem;
              border-bottom: 1px solid var(--faint); padding-bottom: .35rem; }
-.pane-head code { font-size: .95em; }
+.pane-head code { font-size: 1em; }
 /* The live-edition banner (live.go): absent until the stream names a newer
    edition, so an idle stream costs no layout. */
 .live-edition { display: none; }
@@ -267,17 +308,11 @@ main.canvas { display: flex; align-items: flex-start; gap: 1.25rem;
   background: color-mix(in srgb, var(--accent) 8%, transparent); }
 /* Reading progress (islands.js): e-reader furniture, right-aligned, quiet. */
 .pane-progress { float: right; color: var(--muted); font-variant-numeric: tabular-nums; }
-/* The attention marker: the active pane gets the room's 2px ink rule
-   (the same register as the margin's top rule) and a full-ink address;
-   context panes keep the faint hairline. Color stays reserved for
-   status. Three sources of attention, one cue at a time: the URL focus
-   (server truth, works without JS), a click-engaged pane, and the pane
-   holding keyboard focus (the ask bar). When a reader engages a pane,
-   the bare URL-focus marker steps back so exactly one pane reads as
-   active. */
+/* A single accent rule tracks URL focus, then the pane the reader is
+   using. Keyboard focus wins over a previously engaged pane. */
 .pane.focused > .pane-head, .pane:focus-within > .pane-head,
 .pane.engaged > .pane-head {
-             border-bottom: 2px solid var(--ink); color: var(--ink); }
+             border-bottom: 2px solid var(--accent); color: var(--ink); }
 .canvas:has(.pane.engaged) .pane.focused:not(.engaged):not(:focus-within) > .pane-head,
 .canvas:has(.pane:focus-within) .pane.focused.engaged:not(:focus-within) > .pane-head,
 .canvas:has(.pane:focus-within) .pane.focused:not(.engaged):not(:focus-within) > .pane-head {
@@ -285,7 +320,7 @@ main.canvas { display: flex; align-items: flex-start; gap: 1.25rem;
 .pane-head a { color: inherit; text-decoration: none; }
 /* The head's status chip (ADR 0007): the marginless room's at-rest trust
    signal — smaller than the margin badge, same color register. */
-.pane-head .status, .peek-meta .status { font-size: .68rem; padding: .02rem .35rem .08rem; }
+.pane-head .status, .peek-meta .status { font-size: .6rem; line-height: .86rem; padding: .02rem .35rem .08rem; }
 .pane-head .status { margin-left: .3rem; vertical-align: middle; }
 /* ── Spines (ADR 0006 §2, amended): a collapsed pane is a book on a shelf.
       Neighbors touch, the title runs the height, and a document carries a
@@ -294,21 +329,20 @@ main.canvas { display: flex; align-items: flex-start; gap: 1.25rem;
               gap: .55rem; width: 3rem; min-height: 22rem;
               padding: .6rem 0 .7rem; border: 1px solid var(--faint);
               border-radius: 2px; text-decoration: none; color: var(--muted);
-              background: var(--wash); }
+              background: var(--linen); }
 /* Shelved: one shared hairline between neighbors, not two boxes and a gap. */
 .pane.spine + .pane.spine { margin-left: calc(-1.25rem - 1px); }
 /* Raised over the neighbor's border and the next pane's sticky head. */
-.pane.spine:is(:hover, :focus-visible) { z-index: 3; border-color: var(--ink); color: var(--ink); }
+.pane.spine:is(:hover, :focus-visible) { z-index: 3; border-color: var(--accent-ink); color: var(--ink); }
 .pane.spine .spine-title { writing-mode: vertical-rl; flex: 1 1 auto; min-height: 0;
-              font-family: var(--font-prose); font-size: .9rem; max-height: 15rem;
-              color: color-mix(in srgb, var(--ink) 82%, transparent);
+              font: 515 1.1rem/1.62 var(--font-display); max-height: 15rem; color: var(--ink);
               overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pane.spine:is(:hover, :focus-visible) .spine-title { color: var(--ink); }
-.spine-ord { font-family: var(--font-ui); font-size: .68rem; line-height: 1;
+.pane.spine:is(:hover, :focus-visible) .spine-title { color: var(--accent-ink); }
+.spine-ord { font: .68rem/1 var(--font-mono); color: var(--accent-ink);
               font-variant-numeric: tabular-nums; }
 .spine-kind, .spine-foot, .spine-left { writing-mode: vertical-rl; flex: 0 0 auto;
               font-family: var(--font-ui); font-size: .66rem; white-space: nowrap; }
-.spine-kind, .spine-foot { font-variant-caps: all-small-caps; letter-spacing: .07em; }
+.spine-kind, .spine-foot { font: .62rem/1.62 var(--font-mono); text-transform: uppercase; letter-spacing: .055em; }
 .spine-foot { max-height: 9rem; overflow: hidden; text-overflow: ellipsis; }
 .spine-left { font-variant-numeric: tabular-nums; }
 .spine-left:empty, .spine-progress:empty { display: none; }
@@ -322,7 +356,7 @@ main.canvas { display: flex; align-items: flex-start; gap: 1.25rem;
 .spine-track { position: absolute; left: 4px; top: .6rem; bottom: .7rem; width: 2px;
               background: var(--faint); }
 .spine-track::before { content: ""; position: absolute; inset: 0 0 auto; height: var(--read, 0%);
-              background: var(--muted); }
+              background: var(--accent); }
 .spine-tick { position: absolute; left: -3px; width: 8px; height: 1px; background: var(--muted); }
 .spine-tick.read { background: var(--ink); }
 .pane.spine > .status { writing-mode: vertical-rl; font-size: .7rem;
@@ -342,7 +376,7 @@ main.canvas { display: flex; align-items: flex-start; gap: 1.25rem;
 .pane.focused ~ .pane.spine .spine-peek { left: auto; right: 100%; }
 .peek-where { font-size: .68rem; font-variant-caps: all-small-caps; letter-spacing: .07em;
               color: var(--muted); overflow-wrap: anywhere; }
-.peek-title { font-family: var(--font-prose); font-size: 1rem; line-height: 1.3; }
+.peek-title { font: 535 1.18rem/1.2 var(--font-display); overflow-wrap: anywhere; }
 .peek-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .5rem;
               font-size: .72rem; color: var(--muted); }
 .peek-lede { color: color-mix(in srgb, var(--ink) 85%, transparent); }
@@ -353,8 +387,8 @@ main.canvas { display: flex; align-items: flex-start; gap: 1.25rem;
 .peek-sections .here { font-weight: 600; }
 .peek-sections .here::before { content: "▸"; position: absolute; margin-left: -.75rem; }
 /* Active-link highlight: the open links ARE the breadcrumb. */
-a.active-link { background: var(--wash); border-radius: 2px;
-                box-shadow: 0 0 0 .2rem var(--wash);
+a.active-link { background: var(--highlight); color: var(--accent-ink);
+                border-radius: 2px; box-shadow: 0 0 0 .16rem var(--highlight);
                 text-decoration-color: currentColor; text-decoration-thickness: 2px; }
 
 /* ── The pane-scroll room (ADR 0007 — the default; DEMARKUS_PANE_SCROLL
@@ -406,10 +440,10 @@ body.pane-scroll .pane .pane-cols { display: block; }
 body.pane-scroll .pane .doc-margin { display: none; }
 body.pane-scroll .pane .sidenote { display: none; }
 /* The metadata overlay: the record as a card, not a page. */
-.meta-panel { width: 34rem; }
-.meta-panel .meta-title { margin: 0 0 .8rem; font-family: var(--font-ui);
+.reader-panel.meta-panel { width: 34rem; min-height: 0; margin-block: auto; }
+.meta-panel .meta-title { margin: 0 0 .8rem; font-family: var(--font-mono);
                    font-size: .75rem; color: var(--muted); overflow-wrap: anywhere; }
-.meta-panel .doc-meta { position: static; } /* sticky is a margin behavior */
+.meta-panel .doc-meta { position: static; font-size: .88rem; } /* sticky is a margin behavior */
 
 /* ── The floor: SSR-SVG universe map (pane zero). Trust signals ride
       the nodes — status as stroke color, importance as radius. Drawn as
@@ -479,7 +513,7 @@ svg a:focus-visible { outline: none; }
 svg.world-map .floor-region-label { font-size: calc(13px / var(--wm-k, 1)); font-weight: 600;
               letter-spacing: .09em; font-variant-caps: all-small-caps; fill: var(--muted); }
 .floor-agg-glyph { font-family: var(--font-ui); font-size: 12px; fill: var(--ink); pointer-events: none; }
-.floor .graph-edge.edge-bundle { stroke: var(--muted); }
+.floor .graph-edge.edge-bundle { stroke: color-mix(in srgb, var(--muted) 65%, var(--paper)); }
 .floor .graph-edge.edge-tree { opacity: .3; }
 .floor .graph-edge.edge-dim { opacity: .06; }
 .floor .label-lod { display: none; }
@@ -520,8 +554,8 @@ svg.floor .wm-above { transform: translateY(calc(-5px / var(--wm-k, 1))); }
 .map-filter { font: inherit; font-size: .8rem; padding: .2rem .55rem; width: 14rem;
         background: var(--paper); color: var(--ink); border: 1px solid var(--rule);
         border-radius: 3px; }
-.map-filter:focus, .ask-input:focus { border-color: var(--ink); outline: none; }
-.map-filter::-webkit-search-cancel-button { filter: grayscale(1); cursor: pointer; }
+.map-filter:focus { border-color: var(--accent-ink); outline: 1px solid var(--accent-ink); outline-offset: 0; }
+input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1); cursor: pointer; }
 
 /* ── Backlinks: the observed-links map made visible (R3). Last margin
       block; empty ⇒ absent (decision 8). ────────────────────────── */
@@ -541,8 +575,8 @@ svg.floor .wm-above { transform: translateY(calc(-5px / var(--wm-k, 1))); }
       case a card near a pane top is cut, never a layout shift. ──── */
 .preview-host { position: relative; }
 /* One card surface for the hover preview and the spine's peek. */
-.preview-card, .spine-peek { background: var(--paper); color: var(--ink);
-                border: 1px solid var(--ink); border-radius: 3px;
+.preview-card, .spine-peek { background: var(--card); color: var(--ink);
+                border: 1px solid var(--rule); border-radius: 3px;
                 box-shadow: 3px 3px 0 var(--faint);
                 font-family: var(--font-ui); line-height: 1.45; }
 .preview-card { display: none; position: absolute; bottom: calc(100% + .3em);
@@ -610,8 +644,8 @@ svg .node-hot text { fill: var(--ink); font-weight: 600; }
 svg.graph .graph-edge, svg.graph a { transition: opacity .15s ease-out; }
 svg.graph:has(.node-hot) .graph-edge:not(.edge-hot) { opacity: .18; }
 svg.graph:has(.node-hot) a[data-node]:not(.node-hot) { opacity: .35; }
-.graph-center { fill: var(--ink); stroke: var(--paper); stroke-width: 3; }
-svg.graph .graph-center-label { font-size: 15px; font-weight: 620; fill: var(--ink); }
+.graph-center { fill: var(--accent); stroke: var(--paper); stroke-width: 3; }
+svg.graph .graph-center-label { font-size: 15px; font-weight: 640; fill: var(--accent-ink); }
 /* Direction by shape, not hue: backlinks are hollow rings, outbound links
    carry a heavy rim, walked neighbours are solid ink. */
 .graph-node { fill: var(--paper); stroke: var(--ink); stroke-width: 1.2; }
@@ -636,7 +670,7 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
 .edit-notice { background: light-dark(#fff8e6, #2e2611); border: 1px solid
               var(--warn); color: light-dark(#7a5200, #e0b341);
               padding: .6rem .8rem; border-radius: 4px; font-size: .85rem; }
-.edit-meta { display: flex; flex-wrap: wrap; gap: .8rem 1.2rem; margin: 1rem 0; }
+.edit-meta { font-family: var(--font-ui); display: flex; flex-wrap: wrap; gap: .8rem 1.2rem; margin: 1rem 0; }
 .edit-meta label { display: flex; flex-direction: column; gap: .2rem;
                    font-size: .72rem; color: var(--muted); }
 .edit-meta input, .edit-meta select { font: inherit; font-size: .85rem;
@@ -644,7 +678,9 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
                    border-radius: 3px; background: var(--paper); color: var(--ink); }
 .edit-meta input[name="title"] { min-width: 22rem; }
 .edit-meta input[name="tags"] { min-width: 20rem; }
-.edit-split { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem;
+.edit-meta input[name="importance"] { width: 5rem; }
+.edit-meta input[name="path"] { width: 15rem; }
+.edit-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem;
               align-items: start; }
 /* Pin the panes: the preview reuses .doc-body for document styling, and
       .doc-body's reading-pane rule (grid-column: 1) would otherwise drag
@@ -652,16 +688,17 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
 .edit-split .edit-body { grid-column: 1; grid-row: 1; }
 .edit-split .edit-preview { grid-column: 2; grid-row: 1; }
 .edit-body { font-family: var(--font-mono);
-             font-size: .82rem; line-height: 1.5; width: 100%; resize: vertical;
+             font-size: .82rem; line-height: 1.5; width: 100%; box-sizing: border-box; resize: vertical;
              padding: .7rem; border: 1px solid var(--faint); border-radius: 4px;
              background: var(--paper); color: var(--ink); tab-size: 2; }
 /* The preview is a pane, not a tail: sticky beside the editor and
       scrolling within itself, so a long document never pushes the
       rendered view below the markdown. */
-.edit-preview { border: 1px solid var(--faint); border-radius: 4px;
+.edit-preview { border: 1px solid var(--faint); border-radius: 4px; background: var(--card);
                 padding: .7rem 1rem; overflow-wrap: anywhere; min-height: 8rem;
                 position: sticky; top: 1rem;
                 max-height: calc(100vh - 2rem); overflow-y: auto; }
+.edit-preview:empty::before { content: "Preview"; font: .86rem var(--font-ui); color: var(--muted); }
 /* The desk's scrollers whisper like the pane-scroll room's: thin, muted,
       visible only under the pointer. */
 .edit-body, .edit-preview { scrollbar-width: thin;
@@ -670,13 +707,15 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
                 scrollbar-color: var(--rule) transparent; }
 /* Actions sit in the metadata flex row, baseline-aligned with the
       inputs beside them (the row's labels stack caption-over-field). */
-.edit-actions { display: flex; gap: 1rem; align-items: center;
-                align-self: flex-end; }
+.edit-actions { display: flex; gap: 1rem; align-items: center; align-self: flex-end;
+                font: 550 .88rem/1.5 var(--font-ui); }
 .edit-meta .edit-append-note { margin: 0; align-self: center; }
 .edit-save { font: inherit; padding: .4rem 1.2rem; cursor: pointer;
              border: 1px solid var(--ink); border-radius: 3px;
              background: var(--ink); color: var(--paper); }
+.edit-save:hover { background: var(--accent-ink); border-color: var(--accent-ink); }
 .edit-cancel { color: var(--muted); }
+.edit-cancel:hover { color: var(--accent-ink); }
 .edit-link { font-weight: 600; }
 @media (max-width: 900px) {
   .edit-split { grid-template-columns: 1fr; }
@@ -685,12 +724,12 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
 }
 
 /* ── Reader mode (R4): a focus lens over the dimmed trail. URL state
-      (?reader=i); SSR + CSS — the only JS is the Esc-close handler in
+      (?reader=i); SSR + CSS with focus and keyboard handling in
       islands.js. The trail stays visible behind, deliberately dimmed:
       context preserved, attention zoomed. ───────────────────────── */
 .pane-head .reader-link { color: var(--muted); text-decoration: none;
-              font-size: .9em; margin-left: .5rem; }
-.pane-head .reader-link:hover { color: var(--ink); text-decoration: underline; }
+              font-size: .7rem; margin-left: .5rem; }
+.pane-head .reader-link:hover { color: var(--accent-ink); text-decoration: underline; }
 .reader-backdrop { position: fixed; inset: 0; z-index: 50;
               background: var(--scrim);
               display: flex; justify-content: center;
@@ -705,7 +744,7 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
 .reader-panel { position: relative; height: max-content;
               width: 100%; min-height: 96vh;
               max-width: 100%; background: var(--paper); color: var(--ink);
-              border: 1.5px solid var(--ink); border-radius: 4px;
+              border: 1.5px solid var(--rule); border-radius: 3px;
               padding: 2.5rem 2rem 3rem; }
 /* The lens keeps a reading measure: the column caps near 70ch and the
    pair centres in the panel, as an e-reader sets a page. */
@@ -723,37 +762,28 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
 
 /* ── Command palette (⌃K), ADR 0006 §3: htmx active-search overlay. The
       markup is server-rendered (templates/palette.html); islands.js only
-      toggles [hidden] and moves the .sel selection. System-ui sans —
+      handles focus and moves the .sel selection. UI sans —
       chrome, not prose. ─────────────────────────────────────────────── */
-.nav-key { font-size: .82rem; color: var(--muted); text-decoration: none;
-              border: 1px solid var(--rule); border-radius: 3px;
-              padding: .2rem .55rem; white-space: nowrap; font-family: var(--font-ui); }
-.nav-key:hover { color: var(--ink); border-color: var(--ink); }
-/* The keycap on a hotkey affordance — nav pill or margin escape row. The key
-   reads as a key, not as part of the label, and inherits the muted colour so
-   it stays chrome. */
-.nav-key kbd, .escape kbd { font-family: var(--font-ui); font-size: .88em; opacity: .85;
-              border: 1px solid var(--faint); border-bottom-width: 2px; border-radius: 3px;
-              padding: 0 .3em; margin-left: .2em; line-height: 1.3;
-              /* inline-block keeps the margin link's underline off the cap */
-              display: inline-block; }
-/* The graph affordance's edge count: how much there is to see before you
-   summon it. The affordance is absent when it would be zero. */
-.nav-key .degree, .escape .degree { font-size: .85em; opacity: .65;
-              display: inline-block; }
+.nav-key kbd, .escape kbd { font: .88em/1.3 var(--font-mono); color: var(--muted);
+              background: var(--linen); border: 1px solid var(--faint); border-radius: 2px;
+              padding: 0 .3em; margin-left: .2em; display: inline-block; }
+.nav-key .degree, .escape .degree { font-size: .85em; font-weight: 600;
+              color: var(--accent-ink); display: inline-block; }
 .palette-backdrop { position: fixed; inset: 0; z-index: 100;
               background: var(--scrim);
               display: flex; justify-content: center; align-items: flex-start;
               padding: 12vh 1rem 1rem; font-family: var(--font-ui); }
 .palette-backdrop[hidden] { display: none; }
-.palette-panel { width: 640px; max-width: 100%; background: var(--paper);
-              color: var(--ink); border: 1.5px solid var(--ink);
-              border-radius: 4px; box-shadow: 4px 4px 0 var(--faint);
+.palette-panel { width: 640px; max-width: 100%; background: var(--card);
+              color: var(--ink); border: 1.5px solid var(--rule);
+              border-radius: 3px; box-shadow: 4px 4px 0 var(--faint);
               overflow: hidden; display: flex; flex-direction: column;
               max-height: 70vh; }
 .palette-head { margin: 0; padding: .6rem .9rem; border-bottom: 1px solid var(--rule);
               display: flex; align-items: center; gap: .8rem; }
-.palette-input { flex: 1; min-width: 0; box-sizing: border-box; font: inherit; font-size: 1.15rem;
+.palette-head:focus-within { border-color: var(--accent); }
+.palette-input { flex: 1; min-width: 0; box-sizing: border-box; font: 490 1.15rem/1.62 var(--font-ui);
+              caret-color: var(--accent-ink);
               border: 0; background: transparent; color: inherit; outline: none; padding: .35rem 0; }
 /* The scope box: this world by default, every world when checked. */
 .palette-scope { font-size: .78rem; color: var(--muted); white-space: nowrap;
@@ -764,24 +794,22 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
 .palette-row a { display: flex; align-items: baseline; gap: .6rem;
               padding: .45rem .6rem; border-radius: 3px; text-decoration: none; color: inherit; }
 .palette-row a:hover { background: var(--wash); }
-/* The selection inverts, as an e-reader highlights: ink ground, paper text. */
-.palette-row a.sel { background: var(--ink); color: var(--paper); }
-.palette-row a.sel .palette-loc, .palette-row a.sel .palette-badge { color: inherit; opacity: .75;
-              border-color: currentColor; }
-.palette-title { font-size: .95rem; white-space: nowrap; overflow: hidden;
+/* The selected row needs a visible edge even with a very light accent. */
+.palette-row a.sel { background: var(--highlight); color: var(--ink); box-shadow: inset 3px 0 var(--accent); }
+.palette-row a.sel :is(.palette-loc, .palette-badge, .palette-snippet) { color: var(--text); }
+.palette-title { font-size: .95rem; font-weight: 525; white-space: nowrap; overflow: hidden;
               text-overflow: ellipsis; }
 .palette-loc { font-family: var(--font-mono);
               font-size: .72rem; color: var(--muted); flex: 1;
               white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
               text-align: right; }
-/* The room's chip: palette badges, world, orphan and dock tags in small caps;
-   the pulse's person and agent badges keep their case, since an email in
-   small caps reads as shouting. */
+/* People and agent names keep their original case. */
 .palette-badge, .world-tag, .idx-orphan, .dock-world, .pulse-by {
               font-size: .78rem; color: var(--muted); border: 1px solid var(--faint);
               border-radius: 3px; padding: 0 .3rem .05rem; }
-.palette-badge, .world-tag, .idx-orphan, .dock-world, .palette-section {
-              font-variant-caps: all-small-caps; letter-spacing: .04em; }
+.palette-badge, .dock-world, .palette-section, .graph-kind {
+              font: .63rem/1.62 var(--font-mono); text-transform: uppercase; letter-spacing: .04em; }
+.world-tag, .idx-orphan { font-variant-caps: all-small-caps; letter-spacing: .04em; }
 /* Section-text matches sit under the name matches: a label, then rows whose
    quoted line wraps beneath the title. */
 .palette-section { padding: .5rem .9rem .1rem; font-size: .7rem; color: var(--muted);
@@ -789,8 +817,7 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
 .palette-row-text a { flex-wrap: wrap; }
 .palette-snippet { flex-basis: 100%; font-size: .78rem; color: var(--muted);
               overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.palette-row a.sel .palette-snippet { color: inherit; opacity: .75; }
-.palette-hint { padding: .4rem .8rem; border-top: 1px solid var(--faint);
+.palette-hint { background: var(--linen); padding: .4rem .8rem; border-top: 1px solid var(--faint);
               font-size: .7rem; color: var(--muted); }
 @media (max-width: 640px) { .palette-loc { display: none; } }
 
@@ -805,7 +832,7 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
         width: 100%; height: 100%; min-width: 0;
         overflow: hidden; display: flex; flex-direction: column; }
 .graph-head { display: flex; align-items: center; flex-wrap: wrap; flex: 0 0 auto;
-        gap: .65rem; padding: .6rem 1rem; border-bottom: 1px solid var(--faint);
+        gap: .65rem; padding: .6rem 1rem; border-bottom: 1px solid var(--rule);
         font-family: var(--font-ui); background: var(--wash); }
 .graph-kind { font-size: .72rem; color: var(--muted); white-space: nowrap; }
 .graph-title { font-weight: 620; font-size: .9rem; min-width: 0; flex: 1 1 8rem;
@@ -814,11 +841,11 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
 .graph-controls { display: flex; align-items: center; gap: .2rem; margin-left: auto; }
 .graph-tool { font-family: var(--font-ui); font-size: .8rem; line-height: 1;
         min-width: 2.2rem; min-height: 2.2rem; padding: .45rem .6rem; cursor: pointer;
-        border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--muted); }
-.graph-tool:hover, .graph-tool[aria-pressed="true"], .graph-tool[data-fresh] { color: var(--ink); background: var(--paper); border-color: var(--rule); }
+        border: 1px solid transparent; border-radius: 2px; background: transparent; color: var(--muted); }
+.graph-tool:hover, .graph-tool[aria-pressed="true"], .graph-tool[data-fresh] { color: var(--accent-ink); background: var(--paper); border-color: var(--rule); }
 .graph-tool:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .graph-close { margin-left: .45rem; }
-.graph-fit { min-width: 3.4rem; font-variant-numeric: tabular-nums; }
+.graph-fit { min-width: 3.4rem; font-family: var(--font-mono); }
 /* The exploration breadcrumb (islands.js): earlier centres, then the title. */
 .graph-crumbs { display: block; margin: 0; flex: 0 0 auto; padding: .4rem 1rem; overflow-x: auto; white-space: nowrap;
         border-bottom: 1px solid var(--faint); font: .8rem var(--font-ui); color: var(--muted); }
@@ -833,7 +860,7 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
         padding: .45rem 1rem; border-top: 1px solid var(--faint); overflow: hidden; white-space: nowrap;
         font-family: var(--font-ui); font-size: .75rem; color: var(--muted); }
 .graph-foot b, .graph-foot span { overflow: hidden; text-overflow: ellipsis; }
-.graph-foot b { color: var(--ink); font-weight: 600; }
+.graph-foot b { color: var(--ink); font-family: var(--font-mono); }
 .graph-foot:empty::before { content: attr(data-idle); }
 /* Overlays fade in and out rather than snap: a hard cut over a full
    screen reads as flicker. islands.js holds .closing until the fade ends.
@@ -848,6 +875,15 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
 .graph-canvas { flex: 1 1 auto; min-height: 0; position: relative;
         display: flex; flex-direction: column; align-items: stretch;
         justify-content: center; overflow: hidden; }
+/* Only graph and map views get a coordinate grid. Keep diagrams on plain paper. */
+.graph-canvas:has(svg:is(.floor, .graph)) {
+        --grid-line: color-mix(in srgb, var(--ink) 4%, transparent);
+        background-image: linear-gradient(var(--grid-line) 1px, transparent 1px),
+                          linear-gradient(to right, var(--grid-line) 1px, transparent 1px);
+        background-position: center; background-size: 72px 72px; }
+.graph-canvas svg:is(.graph, .floor) text {
+        paint-order: stroke fill; stroke: var(--paper); stroke-linejoin: round;
+        stroke-width: calc(3px / var(--wm-k, 1)); }
 .graph-canvas svg { width: 100%; height: 100%; max-width: 100%; min-height: 0;
         flex: 1 1 auto; }
 .graph-canvas .world-map-new { flex: 0 0 auto; margin-top: .4rem; }
@@ -859,23 +895,25 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
 .graph-canvas .dendrite-hub { stroke-width: calc(1.5px / var(--wm-k, 1)); }
 /* Firing in the overlay: sparse pulses, slower than the pane's dash flow. A
    hub with a crowd of hot axons (islands.js sets wm-crowd) holds still. */
-.graph-canvas .graph-edge.edge-hot { stroke-width: 1.6; stroke-dasharray: 3 9;
+.graph-canvas .graph-edge.edge-hot { stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 3 9;
         animation: ink-flow 1.1s linear infinite; }
 .wm-crowd .graph-edge.edge-hot { animation: none; }
 .graph-canvas .graph-edge.edge-hot.edge-rel { stroke-dasharray: 3 5; }
 .graph-canvas .graph-node { fill: var(--muted); stroke: var(--paper); stroke-width: 1.2; }
 .graph-canvas .floor-doc { fill: var(--muted); stroke-width: 1; }
-.graph-canvas .floor-doc.soma-hub { fill: var(--ink); stroke: var(--paper); stroke-width: 2; }
+.graph-canvas .floor-doc.soma-hub { fill: var(--accent); stroke: var(--paper); stroke-width: 2; }
 .graph-canvas .floor-lobe { fill: var(--wash); }
 .graph-canvas .floor-doc.status-accepted { fill: var(--ok); }
 .graph-canvas .floor-doc.status-wip { fill: var(--warn); }
 .graph-canvas .floor-doc.world-map-orphan { fill: var(--paper); }
 .graph-canvas .graph-node.graph-walked, .graph-canvas .node-hot .graph-node { fill: var(--ink); }
-.graph-canvas svg.graph .graph-node-label { font-size: calc(12px / var(--wm-k, 1)); }
+.graph-canvas svg.graph .graph-node-label { font-size: calc(12px / var(--wm-k, 1)); fill: var(--text); font-weight: 490; }
+.graph-canvas svg.graph .graph-walked + text { fill: var(--accent-ink); font-weight: 665; }
+.graph-canvas .floor-doc-label { font-weight: 495; }
 .graph-canvas svg.graph .graph-center-label { font-size: calc(14px / var(--wm-k, 1)); }
 .graph-canvas svg.graph.wm-filtering a[data-node]:not(.wm-live) { opacity: .12; }
 .graph-canvas svg.graph.wm-filtering .graph-edge { opacity: .12; }
-.graph-canvas svg.graph .wm-sel .graph-node { fill: var(--ink); stroke: var(--ink); stroke-width: 3; }
+.graph-canvas svg.graph .wm-sel .graph-node { fill: var(--accent); stroke: var(--accent-ink); stroke-width: 3; }
 .graph-canvas:empty::before { content: "Loading graph…"; align-self: center; color: var(--muted); font: .85rem var(--font-ui); }
 .graph-canvas[data-error]:empty::before { content: attr(data-error); }
 @media (max-width: 640px) {
@@ -897,42 +935,50 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
         font-family: var(--font-ui); font-size: .75rem; color: var(--muted); }
 .floor-bar .floor-view { margin-left: auto; }
 .floor-view { font-family: var(--font-ui); font-size: .75rem;
-        color: var(--muted); text-decoration: none; }
+        color: var(--accent-ink); text-decoration: none; }
 .floor-view:hover { color: var(--ink); }
 .worlds { list-style: none; margin: 1rem 0 0; padding: 0;
         display: grid; gap: .8rem; }
 .world-card { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr);
         align-items: start; gap: 1.1rem; padding: 1rem 1.1rem;
-        border: 1px solid var(--rule); border-radius: 4px; font-family: var(--font-ui); }
-.world-card:hover { border-color: var(--ink); background: var(--wash); }
+        border: 1px solid var(--rule); border-radius: 2px; font-family: var(--font-ui);
+        background: var(--card); --sky-width: 7rem; }
+.world-card:hover { border-color: var(--ink); }
+/* Share the sky's grid cell. The dots and their status still come from the world. */
+.world-card:has(> .world-sky)::before {
+        content: ""; grid-area: 1 / 1; width: var(--sky-width); aspect-ratio: 8/5;
+        background: var(--ink); mask: url(/static/orbits.svg) center / contain no-repeat;
+        pointer-events: none; opacity: .65; }
 .world-card:has(.world-door:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
-.world-door { color: inherit; text-decoration: none; }
+.world-door { color: inherit; text-decoration: none; overflow-wrap: anywhere; }
 .world-door:focus-visible { outline: none; }
 .world-door::after { content: ""; position: absolute; inset: 0; }
 .world-sections a, .world-featured a { position: relative; z-index: 1; }
-.world-sky { width: 7rem; height: auto; overflow: visible; }
+.world-sky { grid-area: 1 / 1; width: var(--sky-width); height: auto; overflow: visible;
+        margin-top: calc(var(--sky-width) * .04); }
 .sky-dot { fill: var(--muted); opacity: .45; }
-.sky-dot.lit { fill: var(--world-accent, var(--ok)); opacity: 1; }
+.sky-dot.lit { fill: var(--world-accent, var(--accent)); stroke: var(--card); stroke-width: 9; opacity: 1; }
 .world-glyph { font-size: 1.1rem; color: var(--muted); }
 .world-main { min-width: 0; }
 .world-head { display: flex; align-items: center; gap: .5rem; margin: 0; }
-.world-logo { height: 1.3rem; width: auto; margin-right: .45rem; vertical-align: -.25rem; }
-.world-name { font-weight: 600; font-size: 1.05rem; }
-.world-chev { margin-left: auto; color: var(--muted); }
+.world-logo { height: 1.65rem; width: auto; margin-right: .45rem; vertical-align: -.41rem; }
+.world-name { font: 510 1.48rem/1.13 var(--font-display); color: var(--ink); letter-spacing: -.028em; }
+.world-chev { margin-left: auto; color: var(--accent-ink); }
 .world-tag { margin-left: auto; font-size: .8rem; padding: 0 .35rem .05rem; }
 .world-host { margin: .1rem 0 0; font-family: var(--font-mono); font-size: .75rem;
         color: var(--muted); overflow-wrap: anywhere; }
 .world-stats { margin: .4rem 0 0; font-size: .8rem; color: var(--muted); }
 .world-sections { display: flex; flex-wrap: wrap; gap: .3rem; margin: .6rem 0 0; }
-.world-sections a { padding: .05rem .5rem; border: 1px solid var(--rule); border-radius: 999px;
-        font-family: var(--font-mono); font-size: .75rem; color: var(--ink); text-decoration: none; }
-.world-sections a:hover { border-color: var(--ink); background: var(--paper); }
+.world-sections a { padding: .05rem .5rem; border: 1px solid var(--faint); border-radius: 3px;
+        font-family: var(--font-mono); font-size: .75rem; color: var(--text); background: var(--linen);
+        text-decoration: none; overflow-wrap: anywhere; }
+.world-sections a:hover { border-color: var(--ink); background: var(--ink); color: var(--paper); }
 .world-sections .world-more { border-style: dashed; color: var(--muted); }
 .world-featured { list-style: none; display: flex; flex-wrap: wrap; gap: .2rem 1.1rem;
         margin: .6rem 0 0; padding: 0; font-size: .85rem; }
-.world-featured a { color: var(--ink); text-decoration-color: transparent; }
-.world-featured a:hover { text-decoration-color: currentColor; }
-.world-featured a::before { content: "★ "; color: var(--world-accent, var(--muted)); }
+.world-featured a { color: var(--ink); font-weight: 500; text-decoration-color: transparent; overflow-wrap: anywhere; }
+.world-featured a:hover { color: var(--accent-ink); text-decoration-color: currentColor; }
+.world-featured a::before { content: "✦ "; color: var(--world-accent, var(--accent)); }
 .world-card.federated { border-style: dashed; }
 .world-card.federated .world-chev { margin-left: .4rem; }
 .world-card.gone { opacity: .55; }
@@ -952,8 +998,7 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
 /* The installed build, at the floor's foot. */
 .colophon { margin: 1.6rem 0 0; font: .72rem var(--font-ui); color: var(--muted); }
 @media (max-width: 34rem) {
-  .world-card { grid-template-columns: minmax(0, 1fr); gap: .6rem; }
-  .world-sky { width: 5rem; }
+  .world-card { grid-template-columns: minmax(0, 1fr); gap: .6rem; --sky-width: 5rem; }
 }
 /* Rich directory index (ADR 0006 §5), set as a table of contents: title,
    a dotted leader, then the *.md filename and status. Folders carry the
@@ -961,18 +1006,18 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
 .listing ul { list-style: none; margin: .4rem 0 0; padding: 0; }
 .listing li { display: grid; align-items: baseline; column-gap: .5rem;
         grid-template-columns: 1.1rem minmax(0, max-content) minmax(1rem, 1fr) auto auto auto;
-        padding: .22rem .5rem .22rem .3rem; margin: 0 -.5rem 0 -.3rem; border-radius: 3px;
+        padding: .22rem .5rem .22rem .3rem; border-radius: 3px;
         font-size: .96rem; line-height: 1.45; }
 .listing li:hover { background: var(--wash); }
-.listing li::before { content: ""; grid-column: 1; color: var(--muted); font-size: .85em; }
+.listing li::before { content: ""; grid-column: 1; color: var(--accent-ink); font-size: .85em; }
 .listing li:has(> a[href$="/"])::before { content: "▤"; }
 .listing li:has(a.active-link)::before, .listing li:has(a.htmx-request)::before {
         content: "▸"; color: var(--ink); }
 .listing li:has(a.htmx-request) { background: var(--wash); }
 .listing li > a, .listing li > .preview-host { grid-column: 2; }
 .listing a { text-decoration-color: transparent; }
-.listing a:hover { text-decoration-color: currentColor; }
-.listing li > a[href$="/"] { font-weight: 540; }
+.listing a:hover { color: var(--accent-ink); text-decoration-color: currentColor; }
+.listing li > a[href$="/"] { font-family: var(--font-ui); font-weight: 540; }
 /* A breath between the shelf of folders and the documents after it. */
 .listing li:has(> a[href$="/"]) + li:not(:has(> a[href$="/"])) { margin-top: .7rem; }
 /* The leader runs only when there is metadata to lead to. */
@@ -981,7 +1026,7 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
 .listing a.active-link { background: none; box-shadow: none; }
 .idx-file { grid-column: 4; font-family: var(--font-mono);
         font-size: .72rem; color: var(--muted); }
-.listing .status { grid-column: 5; border: 0; padding: 0; font-size: .8rem; }
+.listing .status { grid-column: 5; border: 0; padding: 0; }
 .idx-orphan { grid-column: 6; font-family: var(--font-ui); border: 1px dashed var(--rule); }
 .idx-note { margin: 1rem 0 0; font-size: .82rem; font-style: italic; color: var(--muted); }
 /* Narrow panes keep the title and status; the filename and leader yield. */
@@ -991,10 +1036,10 @@ body.edit-page { max-width: none; padding: 1.5rem 1.5rem 2rem; }
       gives zero-JS minimize. System-ui sans — an instrument, not prose. ── */
 body.canvas-page { padding-bottom: 4.5rem; }
 .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
-        background: var(--paper); border-top: 1px solid var(--rule);
+        background: var(--linen); border-top: 1px solid var(--rule);
         font-family: var(--font-ui); font-size: .82rem; }
 .dock-head { cursor: pointer; padding: .25rem 1rem 0; color: var(--muted);
-        font-size: .82rem; font-variant-caps: all-small-caps; letter-spacing: .05em;
+        font: .67rem/1.33rem var(--font-mono); text-transform: uppercase; letter-spacing: .055em;
         user-select: none; }
 .dock-head:hover { color: var(--ink); }
 .dock-body { display: flex; align-items: center; gap: 1rem;
@@ -1005,17 +1050,17 @@ body.canvas-page { padding-bottom: 4.5rem; }
 /* Connector into each entry: solid arrow for a walked edge, dashed for a jump. */
 .dock-entry.walked::before { content: "→"; color: var(--muted); }
 .dock-entry.jumped::before { content: "⇢"; color: var(--muted); opacity: .55; }
-.dock-link { color: var(--muted); text-decoration: none; }
+.dock-link { color: var(--muted); font-weight: 490; text-decoration: none; }
 .dock-link:hover { color: var(--ink); text-decoration: underline; }
-.dock-entry.active .dock-link { font-weight: 600; color: var(--ink);
-        text-decoration: underline; text-decoration-thickness: 2px; }
+.dock-entry.active .dock-link { font-weight: 600; color: var(--accent-ink);
+        text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; }
 .dock-chips { display: flex; align-items: center; gap: .4rem;
         margin-left: auto; white-space: nowrap; }
-.dock-from { color: var(--muted); font-size: .78rem; font-style: italic; }
+.dock-from { color: var(--muted); font-size: .78rem; }
 /* The chip: a dock neighbor, and a source under a librarian answer. */
-.dock-chip, .ask-source { color: var(--muted); text-decoration: none; font-size: .78rem;
-        border: 1px solid var(--faint); border-radius: 3px; padding: .05rem .5rem; }
-.dock-chip:hover, .ask-source:hover { color: var(--ink); border-color: var(--ink); }
+.dock-chip, .ask-source { color: var(--text); background: var(--paper); text-decoration: none;
+        font-size: .78rem; border: 1px solid var(--faint); border-radius: 2px; padding: .05rem .5rem; }
+.dock-chip:hover, .ask-source:hover { color: var(--accent-ink); border-color: var(--accent-ink); }
 
 /* The librarian pane (Phase 4): transcript exchanges + the ask form.
    Questions read as marginalia headers; the steps keep the dock's muted
@@ -1041,15 +1086,15 @@ body.pane-scroll #librarian-transcript:hover { scrollbar-color: var(--rule) tran
 body.pane-scroll .librarian:not(:has(.exchange)) { justify-content: center; padding-bottom: 14vh; }
 .librarian:not(:has(.exchange)) #librarian-transcript { display: none; }
 .ask-intro { margin: 0 0 1rem; }
-.ask-intro p { margin: 0; color: var(--muted); font-size: .9rem; }
+.ask-intro p { margin: 0; color: var(--muted); font: .9rem/1.62 var(--font-ui); }
 .ask-intro .ask-intro-title { margin-bottom: .2rem; color: var(--ink);
-        font-family: var(--font-prose); font-size: 1.5rem; font-weight: 600; line-height: 1.2; }
+        font: 505 1.72rem/1.14 var(--font-display); letter-spacing: -.023em; overflow-wrap: anywhere; }
 /* Exchanges read as entries in a ledger: a hairline between, no boxes. */
 .exchange { padding: 1.3rem 0; }
 .exchange + .exchange { border-top: 1px solid var(--faint); }
 /* The reader's question: a pulled quote on an ink rule. Line breaks from the
    ask box survive. */
-.ask-q { margin: 0 0 .7rem; padding: .05rem 0 .05rem .8rem; border-left: 2px solid var(--ink);
+.ask-q { margin: 0 0 .7rem; padding: .05rem 0 .05rem .8rem; border-left: 2px solid var(--accent);
         font-size: 1rem; font-weight: 600; line-height: 1.4; white-space: pre-wrap; }
 /* The answer is set a size under the documents it cites: a note about the
    reading, not the reading. */
@@ -1111,42 +1156,52 @@ body.pane-scroll .librarian:not(:has(.exchange)) { justify-content: center; padd
         color: var(--muted); background: transparent; border: 0;
         border-top: 1px solid var(--faint); padding: .45rem .1rem; cursor: pointer; }
 .ask-starters button::after { content: "→"; }
-.ask-starters button:hover, .ask-starters button:focus-visible { color: var(--ink); }
+.ask-starters button:hover, .ask-starters button:focus-visible { color: var(--accent-ink); }
 /* The ask box and its button are one field: the row carries the border and
    the focus, the textarea inside is bare. The box grows with the question
    where the browser can (field-sizing), and can be dragged taller elsewhere. */
 .ask-row { display: flex; gap: .4rem; align-items: flex-end; padding: .3rem;
-        border: 1px solid var(--rule); border-radius: 4px; }
+        background: var(--card); border: 1px solid var(--rule); border-radius: 3px; }
 /* Inset, so the pane's clip never shaves the ring. */
-.ask-row:focus-within { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
-.ask-input { flex: 1; font: inherit; font-size: .94rem; color: inherit; background: transparent;
+.ask-row:focus-within { border-color: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--accent-ink); }
+.ask-input { flex: 1; min-width: 0; font: inherit; font-size: .94rem; color: inherit; background: transparent;
         border: 0; outline: 0; padding: .3rem .45rem; line-height: 1.4;
         resize: vertical; field-sizing: content; max-height: 12rem; }
 @supports (field-sizing: content) { .ask-input { resize: none; } }
 /* One border-box floor, so a one-line box and its button stand the same height. */
 .ask-input, .ask-send { box-sizing: border-box; min-height: 2.1rem; }
-.ask-send { font: inherit; font-family: var(--font-ui); font-size: .84rem;
+.ask-send { font: 580 .84rem/1.62 var(--font-ui);
         color: var(--paper); background: var(--ink);
         border: 1px solid var(--ink); border-radius: 3px; padding: .2rem .8rem;
         cursor: pointer; }
+.ask-send:hover { background: var(--accent-ink); border-color: var(--accent-ink); }
+::placeholder { color: var(--muted); opacity: 1; }
 /* One answer at a time: the send button rests while one streams. */
 .librarian:has(.ask-live) .ask-send { opacity: .45; pointer-events: none; }
 
 /* ── The branding desk (ADR 0008): the world's name, logo, and stylesheet,
    edited in the room. Reuses the edit registers; fieldsets stack. */
-.branding-form fieldset { border: 1px solid var(--faint); border-radius: 4px;
+.branding-form fieldset { border: 1px solid var(--faint); border-radius: 3px; background: var(--card); min-width: 0;
   padding: .8rem 1rem; margin: 0 0 1rem; display: flex; flex-direction: column; gap: .6rem; }
-.branding-form legend { font: .8rem var(--font-ui); color: var(--muted); padding: 0 .3rem; }
+.branding-form legend { font: 600 .9rem var(--font-ui); color: var(--ink); padding: 0 .3rem; }
+.branding-form .edit-append-note { font: .85rem/1.5 var(--font-ui); margin: .15rem 0; color: var(--muted); }
 .branding-form label { display: flex; flex-direction: column; gap: .2rem; font: .8rem var(--font-ui); color: var(--muted); }
-.branding-form textarea { font: inherit; font-size: .85rem; padding: .3rem .4rem;
+.branding-form input[type="text"], .branding-form textarea { font: .85rem/1.5 var(--font-ui); padding: .3rem .4rem; min-width: 0;
   border: 1px solid var(--faint); border-radius: 3px; background: var(--paper); color: var(--ink); }
+.branding-form .edit-meta label { flex: 0 1 24rem; }
+.branding-form input[type="file"] { font: inherit; }
+.branding-form ::file-selector-button {
+  font: 540 .82rem/1.6 var(--font-ui); padding: .2rem .7rem; margin-right: .55rem;
+  color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 3px; cursor: pointer; }
+.branding-form ::file-selector-button:hover { color: var(--accent-ink); background: var(--linen); }
 .branding-form .edit-body { min-height: 14rem; }
+.branding-form .edit-body, .branding-form textarea[name="logo_svg"] { font-family: var(--font-mono); }
 .branding-current { display: flex; align-items: center; gap: .6rem; margin: 0; font: .8rem var(--font-ui); }
 .branding-current img { max-height: 2.4rem; max-width: 10rem; }
 .branding-current label { flex-direction: row; align-items: center; gap: .3rem; }
 .branding-tokens .token-grid { display: grid; gap: .5rem .9rem;
   grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); }
-.branding-tokens .token-grid input { font-family: var(--font-mono); font-size: .8rem; }
+.branding-tokens .token-grid input[type="text"] { font-family: var(--font-mono); font-size: .8rem; }
 
 /* Reduced motion: the fades, the draw-in and the ink flow all stop; the
    room is static e-paper, which is its natural state anyway. */
