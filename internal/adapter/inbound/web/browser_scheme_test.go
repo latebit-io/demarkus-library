@@ -175,20 +175,22 @@ func TestBrowserReadingPaneFitsLongText(t *testing.T) {
 	srv := browserServer(t, paneScrollApp(t, svc))
 	b := launchBrowser(t)
 	for _, scheme := range []string{"light", "dark"} {
-		b.emulateScheme(t, scheme)
-		b.navigate(t, srv.URL+"/t/w.io/d/index.md/~/w.io/d/note.md")
-		b.waitFor(t, `document.querySelector("nav .brand-mark use").getBBox().width > 0`)
-		b.eval(t, `document.fonts.ready.then(() => true)`)
-		if missing := b.eval(t, `(() => {
-			const loaded = new Set([...document.fonts].filter(f => f.status === "loaded").map(f => f.family.replaceAll('"', "")));
-			return ["Newsreader", "Literata", "Instrument Sans", "IBM Plex Mono"].filter(f => !loaded.has(f)).join(", ");
-		})()`); missing != "" {
-			t.Errorf("%s: missing reading room fonts: %v", scheme, missing)
-		}
-		for _, sel := range []string{".pane.focused", ".pane.focused .pane-head", ".pane.focused .doc-body"} {
-			if b.eval(t, `(() => { const el = document.querySelector("`+sel+`"); return el && el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1 })()`) != true {
-				t.Errorf("%s: long text does not fit %s", scheme, sel)
+		t.Run(scheme, func(t *testing.T) {
+			b.emulateScheme(t, scheme)
+			b.navigate(t, srv.URL+"/t/w.io/d/index.md/~/w.io/d/note.md")
+			b.waitFor(t, `document.querySelector("nav .brand-mark use").getBBox().width > 0`)
+			b.eval(t, `document.fonts.ready.then(() => true)`)
+			if missing := b.eval(t, `(() => {
+				const loaded = new Set([...document.fonts].filter(f => f.status === "loaded").map(f => f.family.replaceAll('"', "")));
+				return ["Newsreader", "Literata", "Instrument Sans", "IBM Plex Mono"].filter(f => !loaded.has(f)).join(", ");
+			})()`); missing != "" {
+				t.Errorf("missing reading room fonts: %v", missing)
 			}
-		}
+			for _, sel := range []string{".pane.focused", ".pane.focused .pane-head", ".pane.focused .doc-body"} {
+				if b.eval(t, `(() => { const el = document.querySelector("`+sel+`"); return el && el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1 })()`) != true {
+					t.Errorf("long text does not fit %s", sel)
+				}
+			}
+		})
 	}
 }

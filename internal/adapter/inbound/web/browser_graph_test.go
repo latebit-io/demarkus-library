@@ -3,6 +3,7 @@
 package web
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
@@ -31,6 +32,35 @@ func graphBrowser(t *testing.T) *cdp {
 	b := launchBrowser(t)
 	b.navigate(t, srv.URL+"/t/w.io/d/a.md")
 	return b
+}
+
+// The standalone SVG uses the graph's own coordinates, without the overlay's
+// zoom correction. Exercise the widest labels on both sides of a short arc.
+func TestBrowserGraphFitsWideLabels(t *testing.T) {
+	svc := graphFixture()
+	wide := strings.Repeat("W", graphLabel)
+	neighbors := svc.neighbor["/a.md"]
+	neighbors.In = []domain.Ref{{World: "w.io", Path: "/" + wide + "-in.md"}}
+	neighbors.Out = []domain.Ref{
+		{World: "w.io", Path: "/" + wide + ".md"},
+		{World: "w.io", Path: "/" + wide + "-out.md"},
+	}
+	svc.neighbor["/a.md"] = neighbors
+	srv := browserServer(t, readingApp(t, svc))
+	b := launchBrowser(t)
+	b.navigate(t, srv.URL+"/t/w.io/g/a.md")
+	b.waitFor(t, `document.querySelectorAll(".pane.focused svg.graph .graph-node-label").length === 3`)
+	if clipped := b.eval(t, `(async () => {
+		await document.fonts.ready;
+		const graph = document.querySelector(".pane.focused svg.graph");
+		const width = graph.viewBox.baseVal.width;
+		return [...graph.querySelectorAll(".graph-node-label")].filter(label => {
+			const box = label.getBBox();
+			return box.x < 0 || box.x + box.width > width;
+		}).map(label => label.textContent).join(", ");
+	})()`); clipped != "" {
+		t.Errorf("graph labels outside the viewBox: %v", clipped)
+	}
 }
 
 func TestBrowserGraphWorkspaceLifecycle(t *testing.T) {

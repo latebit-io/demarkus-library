@@ -47,18 +47,20 @@ func TestGraphLongCenterLabel(t *testing.T) {
 
 func TestGraphArcsLeaveRoomForEveryLink(t *testing.T) {
 	for count := 1; count <= graphMaxSide; count++ {
-		refs := make([]domain.Ref, count)
-		ry := min(max(graphMinRy, count*graphNodeVGap/2), graphMaxRy)
-		arc := ellipse{rx: int(float64(ry) * graphRatio), ry: ry}
-		left, right := arcNodes(refs, arc, true), arcNodes(refs, arc, false)
-		for i := range refs {
-			if left[i].x >= -graphNodeR || right[i].x <= graphNodeR {
-				t.Errorf("%d neighbors: the two arcs share a target at row %d", count, i)
+		t.Run(fmt.Sprintf("neighbors_%d", count), func(t *testing.T) {
+			refs := make([]domain.Ref, count)
+			ry := min(max(graphMinRy, count*graphNodeVGap/2), graphMaxRy)
+			arc := ellipse{rx: int(float64(ry) * graphRatio), ry: ry}
+			left, right := arcNodes(refs, arc, true), arcNodes(refs, arc, false)
+			for i := range refs {
+				if left[i].x >= -graphNodeR || right[i].x <= graphNodeR {
+					t.Errorf("the two arcs share a target at row %d", i)
+				}
+				if i > 0 && right[i].y-right[i-1].y < graphNodeVGap-1 {
+					t.Errorf("labels crowd together at row %d", i)
+				}
 			}
-			if i > 0 && right[i].y-right[i-1].y < graphNodeVGap-1 {
-				t.Errorf("%d neighbors: labels crowd together at row %d", count, i)
-			}
-		}
+		})
 	}
 }
 

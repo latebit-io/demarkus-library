@@ -74,11 +74,16 @@ func TestBrowserSearchFromDesk(t *testing.T) {
 	app, _ := deskApp(t, &fakeReading{})
 	srv := browserServer(t, app)
 	b := launchBrowser(t)
-	for _, path := range []string{"/w/w.io/new", "/w/w.io/branding"} {
-		b.navigate(t, srv.URL+path)
-		b.eval(t, `document.querySelector(".nav-search").click()`)
-		b.waitFor(t, `document.activeElement.id === "palette-input"`)
-		b.key(t, "Escape")
-		b.waitFor(t, `document.activeElement.matches(".nav-search") && !document.querySelector("main").inert`)
+	for _, tc := range []struct{ name, path string }{
+		{name: "new document", path: "/w/w.io/new"},
+		{name: "branding", path: "/w/w.io/branding"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b.navigate(t, srv.URL+tc.path)
+			b.eval(t, `document.querySelector(".nav-search").click()`)
+			b.waitFor(t, `document.activeElement.id === "palette-input"`)
+			b.key(t, "Escape")
+			b.waitFor(t, `document.activeElement.matches(".nav-search") && !document.querySelector("main").inert`)
+		})
 	}
 }

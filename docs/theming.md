@@ -88,7 +88,7 @@ the `:root` custom properties in `library.css`:
 | Group | Tokens |
 |---|---|
 | Surfaces | `paper`, `ink`, `muted`, `faint` |
-| Type | `font-prose`, `font-display`, `font-ui`, `font-mono` |
+| Type | `font-prose`, `font-ui`, `font-mono` |
 | Signal | `ok`, `warn`, `danger`, `info`, `accent` |
 | Layout | `margin-w`, `gutter` |
 
@@ -99,7 +99,9 @@ manifest that stops startup; in a world's own document the token block is
 dropped and the rest of the branding still applies.
 
 The tokens load after the built-in styles and before any stylesheet, so
-`css:` can still override them.
+`css:` can still override them. To change the heading font, set
+`--font-display` in the stylesheet. Keeping it out of the `theme:` block
+lets older versions of the branding desk read and save the other settings.
 
 Per-world assets are served at `/theme/worlds/<world>/logo` and
 `/theme/worlds/<world>/site.css`. A world stylesheet loads after the room

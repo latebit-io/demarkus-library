@@ -14,28 +14,27 @@ import (
 // trust boundary, not a convenience.
 var brandTokens = []string{
 	"paper", "ink", "muted", "faint",
-	"font-prose", "font-display", "font-ui", "font-mono",
+	"font-prose", "font-ui", "font-mono",
 	"ok", "warn", "danger", "info", "accent",
 	"margin-w", "gutter",
 }
 
 // tokenHints are the placeholders the branding desk shows per token.
 var tokenHints = map[string]string{
-	"paper":        "light-dark(#faf9f3, #181917)",
-	"ink":          "light-dark(#1c1d19, #f2ede1)",
-	"muted":        "light-dark(#616159, #adafa4)",
-	"faint":        "light-dark(#d8d7cc, #393b36)",
-	"font-prose":   "Literata, Georgia, serif",
-	"font-display": "Newsreader, Georgia, serif",
-	"font-ui":      "system-ui, sans-serif",
-	"font-mono":    "ui-monospace, monospace",
-	"ok":           "#1a7f37",
-	"warn":         "#9a6700",
-	"danger":       "#cf222e",
-	"info":         "#0969da",
-	"accent":       "light-dark(#e74418, #ff7145)",
-	"margin-w":     "250px",
-	"gutter":       "2.5rem",
+	"paper":      "light-dark(#faf9f3, #181917)",
+	"ink":        "light-dark(#1c1d19, #f2ede1)",
+	"muted":      "light-dark(#616159, #adafa4)",
+	"faint":      "light-dark(#d8d7cc, #393b36)",
+	"font-prose": "Literata, Georgia, serif",
+	"font-ui":    "system-ui, sans-serif",
+	"font-mono":  "ui-monospace, monospace",
+	"ok":         "#1a7f37",
+	"warn":       "#9a6700",
+	"danger":     "#cf222e",
+	"info":       "#0969da",
+	"accent":     "light-dark(#e74418, #ff7145)",
+	"margin-w":   "250px",
+	"gutter":     "2.5rem",
 }
 
 // tokenBanned are the substrings a value may not contain: they would end the

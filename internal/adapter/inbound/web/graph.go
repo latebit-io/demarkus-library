@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"math"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
 )
@@ -28,9 +29,11 @@ const (
 	graphNodeVGap = 46  // vertical spacing budget per neighbor on an arc
 	graphMinRy    = 120 // min vertical arc radius (small neighborhoods stay legible)
 	graphMaxRy    = 440 // cap so a huge neighborhood doesn't run away
-	graphLabelPad = 150 // horizontal room for the outward (left/right) node labels
 	graphVPad     = 60  // top/bottom room for labels
 	graphMaxSide  = 18  // nodes per arc; past this graphMaxRy's per-node budget collapses into label overlap
+
+	// A centered label needs half an em per glyph at 12px, plus clearance.
+	graphLabelPad = graphLabel*6 + 18
 )
 
 // graphSVG lays out the neighborhood deterministically (server-side, no client
@@ -55,7 +58,10 @@ func graphSVG(n domain.Neighborhood, urlFor, recenterFor func(domain.Ref) string
 	maxSide := max(len(in), len(out))
 	ry := min(max(graphMinRy, maxSide*graphNodeVGap/2), graphMaxRy)
 	rx := int(float64(ry) * graphRatio)
-	width, height := 2*rx+2*graphLabelPad, 2*ry+2*graphVPad
+	// The overlay keeps text at screen size. Even the widest graphs
+	// need about 15% of the fitted width free on each side.
+	labelPad := max(graphLabelPad, 2*ry/3)
+	width, height := 2*rx+2*labelPad, 2*ry+2*graphVPad
 	cx, cy := width/2, height/2
 
 	var b strings.Builder
@@ -107,14 +113,22 @@ func graphSVG(n domain.Neighborhood, urlFor, recenterFor func(domain.Ref) string
 		// data-world too: a neighbour may live in another world (islands.js matches both).
 		fmt.Fprintf(&b, `<a href="%s" data-node="%s" data-world="%s"%s>`,
 			html.EscapeString(urlFor(pn.ref)), html.EscapeString(pn.ref.Path), html.EscapeString(domain.WorldKey(pn.ref.World)), recenter)
-		dendrites(&b, somaSpec{x: pn.x, y: pn.y, r: graphNodeR, seed: pn.ref.Path, label: -math.Pi / 2})
-		fmt.Fprintf(&b, `<circle class="%s" cx="%d" cy="%d" r="%d"/>`, html.EscapeString(cls), pn.x, pn.y, graphNodeR)
-		anchor := "start"
+		// Near the poles, move only long names away from the opposite arc.
+		// Put lower labels below their nodes to clear the center title.
+		label := trimGraphLabel(refTitle(pn.ref))
+		halfWidth := labelPad * utf8.RuneCountInString(label) / graphLabel
+		labelX := max(pn.x, cx+halfWidth)
 		if pn.inbound {
-			anchor = "end"
+			labelX = min(pn.x, cx-halfWidth)
 		}
-		fmt.Fprintf(&b, `<text class="graph-node-label" x="%d" y="%d" text-anchor="%s">%s</text>`,
-			pn.x, pn.y-graphNodeR-6, anchor, html.EscapeString(trimGraphLabel(refTitle(pn.ref))))
+		labelY, angle := pn.y-graphNodeR-10, -math.Pi/2
+		if pn.y >= cy {
+			labelY, angle = pn.y+graphNodeR+18, math.Pi/2
+		}
+		dendrites(&b, somaSpec{x: pn.x, y: pn.y, r: graphNodeR, seed: pn.ref.Path, label: angle})
+		fmt.Fprintf(&b, `<circle class="%s" cx="%d" cy="%d" r="%d"/>`, html.EscapeString(cls), pn.x, pn.y, graphNodeR)
+		fmt.Fprintf(&b, `<text class="graph-node-label" x="%d" y="%d" text-anchor="middle">%s</text>`,
+			labelX, labelY, html.EscapeString(label))
 		fmt.Fprintf(&b, `<title>%s — %s</title></a>`, html.EscapeString(pn.ref.Path), html.EscapeString(pn.ref.World))
 	}
 	if inMore > 0 {

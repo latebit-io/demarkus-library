@@ -11,11 +11,11 @@ import (
 )
 
 func TestTokensCSSRendersAndRejects(t *testing.T) {
-	css, err := tokensCSS(map[string]string{"paper": "light-dark(#fff, #000)", "font-display": "Georgia, serif", "accent": "#0f766e"})
+	css, err := tokensCSS(map[string]string{"paper": "light-dark(#fff, #000)", "font-prose": "Georgia, serif", "accent": "#0f766e"})
 	if err != nil {
 		t.Fatalf("valid tokens: %v", err)
 	}
-	for _, want := range []string{":root {", "--paper: light-dark(#fff, #000);", "--font-display: Georgia, serif;", "--accent: #0f766e;"} {
+	for _, want := range []string{":root {", "--paper: light-dark(#fff, #000);", "--font-prose: Georgia, serif;", "--accent: #0f766e;"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("rendered css missing %q: %q", want, css)
 		}
