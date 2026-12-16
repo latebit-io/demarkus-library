@@ -54,8 +54,7 @@ func (r WorldBranding) AccentCSS() template.CSS {
 	return template.CSS(r.Accent) //nolint:gosec // validated by tokensCSS
 }
 
-// DefaultBranding is the stock room: the demarkus wordmark, no logo, no
-// override stylesheet, stock vocabulary.
+// DefaultBranding uses the built-in wordmark, icon and vocabulary.
 func DefaultBranding() Branding {
 	return Branding{Name: "demarkus Library", FaviconURL: DefaultFaviconURL, Terms: DefaultTerms()}
 }
@@ -109,6 +108,7 @@ func NewView() (*View, error) {
 			"scheme":     func() string { return "" },
 			// Static: shared by previewize and the preview-link template.
 			"previewTrigger": func() string { return previewTrigger },
+			"stockBrand":     DefaultBranding,
 		}).
 		ParseFS(templatesFS, "templates/*.html")
 	if err != nil {

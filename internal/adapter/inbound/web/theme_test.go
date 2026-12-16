@@ -56,7 +56,7 @@ func TestBrandingRendersNameLogoAndThemeLink(t *testing.T) {
 			t.Errorf("page missing %q", want)
 		}
 	}
-	if strings.Contains(body, "demarkus Library") {
+	if strings.Contains(body, "demarkus Library") || strings.Contains(body, `class="brand-mark"`) {
 		t.Error("stock wordmark leaked into a branded page")
 	}
 }
@@ -114,8 +114,11 @@ func TestDefaultBrandingKeepsStockRoom(t *testing.T) {
 	if !strings.Contains(body, "<title>X — demarkus Library</title>") {
 		t.Error("default brand missing from title")
 	}
+	if !strings.Contains(body, `<use href="/static/favicon.svg#planet">`) {
+		t.Error("stock room missing its planet mark")
+	}
 	if strings.Contains(body, "<img") || strings.Contains(body, ThemeCSSPath) {
-		t.Error("unbranded page carries logo or theme link")
+		t.Error("stock page carries an operator logo or theme link")
 	}
 }
 
@@ -198,8 +201,8 @@ func TestManifestRoomBrandingOffWorld(t *testing.T) {
 	if !strings.Contains(body, "<title>X — ACME Brain</title>") {
 		t.Error("room brand missing off the branded world")
 	}
-	if strings.Contains(body, "/theme/worlds/") {
-		t.Error("world assets leaked onto another world's page")
+	if strings.Contains(body, "/theme/worlds/") || strings.Contains(body, `class="brand-mark"`) {
+		t.Error("the renamed, text-only room acquired a world or stock mark")
 	}
 }
 

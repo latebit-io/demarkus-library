@@ -7,14 +7,15 @@
     <form class="palette-head" method="get" action="/search" role="search">
       <input id="palette-input" class="palette-input" type="search" name="q"
              placeholder="Jump to a document…" autocomplete="off" autocapitalize="off"
-             spellcheck="false" aria-label="Search documents"
+             spellcheck="false" aria-label="Search documents" aria-describedby="palette-hint"
              hx-get="/palette" hx-trigger="focus, input changed delay:200ms, change from:#palette-scope"
              hx-include="#palette-scope"
              hx-target="#palette-results" hx-swap="innerHTML">
       <label class="palette-scope"><input id="palette-scope" type="checkbox" name="scope" value="universe"> all worlds</label>
     </form>
     <div id="palette-results" class="palette-results"></div>
-    <div class="palette-hint">↑↓ move · ↵ open · esc close</div>
+    <div class="palette-hint" id="palette-hint">↑↓ move · ↵ open · esc close</div>
+    <span class="sr-only" role="status" id="palette-selection"></span>
   </div>
 </div>
 {{end}}
@@ -41,9 +42,9 @@
 {{end}}
 
 {{define "palette-rows"}}
-<ul class="palette-list" role="listbox">
+<ul class="palette-list">
   {{- range .}}
-  <li class="palette-row{{ if .Snippet }} palette-row-text{{ end }}" role="option"><a href="{{ .URL }}">
+  <li class="palette-row{{ if .Snippet }} palette-row-text{{ end }}"><a href="{{ .URL }}">
     <span class="palette-title">{{ .Title }}</span>
     <span class="palette-loc">{{ .Loc }}</span>
     {{- if .Status }} <span class="palette-badge">{{ .Status }}</span>{{ end }}

@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"math"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
 )
@@ -19,7 +20,7 @@ import (
 // The pane and the standalone page that call this live in spatial_panes.go and
 // spatial_handlers.go; the shared drawing primitives in neuron.go.
 const (
-	graphLabel    = 22 // neighbor label length cap
+	graphLabel    = 22 // visible label length cap
 	graphCenterR  = 11
 	graphNodeR    = 6
 	graphTrunk    = 0.3 // trunk length before the arbor branches, as a share of rx
@@ -28,9 +29,11 @@ const (
 	graphNodeVGap = 46  // vertical spacing budget per neighbor on an arc
 	graphMinRy    = 120 // min vertical arc radius (small neighborhoods stay legible)
 	graphMaxRy    = 440 // cap so a huge neighborhood doesn't run away
-	graphLabelPad = 150 // horizontal room for the outward (left/right) node labels
 	graphVPad     = 60  // top/bottom room for labels
 	graphMaxSide  = 18  // nodes per arc; past this graphMaxRy's per-node budget collapses into label overlap
+
+	// A centered label needs half an em per glyph at 12px, plus clearance.
+	graphLabelPad = graphLabel*6 + 18
 )
 
 // graphSVG lays out the neighborhood deterministically (server-side, no client
@@ -55,15 +58,17 @@ func graphSVG(n domain.Neighborhood, urlFor, recenterFor func(domain.Ref) string
 	maxSide := max(len(in), len(out))
 	ry := min(max(graphMinRy, maxSide*graphNodeVGap/2), graphMaxRy)
 	rx := int(float64(ry) * graphRatio)
-	width, height := 2*rx+2*graphLabelPad, 2*ry+2*graphVPad
+	// The overlay keeps text at screen size. Even the widest graphs
+	// need about 15% of the fitted width free on each side.
+	labelPad := max(graphLabelPad, 2*ry/3)
+	width, height := 2*rx+2*labelPad, 2*ry+2*graphVPad
 	cx, cy := width/2, height/2
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="graph" viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="document neighborhood" data-world="%s">`,
+	fmt.Fprintf(&b, `<svg class="graph" viewBox="0 0 %d %d" width="%d" height="%d" role="group" aria-label="document neighborhood" data-world="%s">`,
 		width, height, width, height, html.EscapeString(domain.WorldKey(n.Center.World)))
 
-	// Place backlinks across the left half (π/2 … 3π/2) and outbound links
-	// across the right half (-π/2 … π/2); a lone node sits at the pole.
+	// Backlinks fill the left arc and outbound links fill the right arc.
 	arc := ellipse{cx: cx, cy: cy, rx: rx, ry: ry}
 	placed := append(arcNodes(in, arc, true), arcNodes(out, arc, false)...)
 
@@ -88,8 +93,9 @@ func graphSVG(n domain.Neighborhood, urlFor, recenterFor func(domain.Ref) string
 	fmt.Fprintf(&b, `<circle class="graph-center soma" data-node="%s" cx="%d" cy="%d" r="%d"/>`,
 		html.EscapeString(n.Center.Path), cx, cy, graphCenterR)
 	nucleus(&b, cx, cy, graphCenterR)
-	fmt.Fprintf(&b, `<text class="graph-center-label" x="%d" y="%d" text-anchor="middle">%s</text>`,
-		cx, cy-graphCenterR-8, html.EscapeString(refTitle(n.Center)))
+	title := refTitle(n.Center)
+	fmt.Fprintf(&b, `<text class="graph-center-label" x="%d" y="%d" text-anchor="middle" aria-label="%s">%s</text>`,
+		cx, cy-graphCenterR-8, html.EscapeString(title), html.EscapeString(trimGraphLabel(title)))
 	// Neighbor nodes.
 	for _, pn := range placed {
 		dir := "in"
@@ -107,16 +113,22 @@ func graphSVG(n domain.Neighborhood, urlFor, recenterFor func(domain.Ref) string
 		// data-world too: a neighbour may live in another world (islands.js matches both).
 		fmt.Fprintf(&b, `<a href="%s" data-node="%s" data-world="%s"%s>`,
 			html.EscapeString(urlFor(pn.ref)), html.EscapeString(pn.ref.Path), html.EscapeString(domain.WorldKey(pn.ref.World)), recenter)
-		dendrites(&b, somaSpec{x: pn.x, y: pn.y, r: graphNodeR, seed: pn.ref.Path, label: -math.Pi / 2})
-		fmt.Fprintf(&b, `<circle class="%s" cx="%d" cy="%d" r="%d"/>`, html.EscapeString(cls), pn.x, pn.y, graphNodeR)
-		anchor := "middle"
-		if pn.x < cx {
-			anchor = "end"
-		} else if pn.x > cx {
-			anchor = "start"
+		// Near the poles, move only long names away from the opposite arc.
+		// Put lower labels below their nodes to clear the center title.
+		label := trimGraphLabel(refTitle(pn.ref))
+		halfWidth := labelPad * utf8.RuneCountInString(label) / graphLabel
+		labelX := max(pn.x, cx+halfWidth)
+		if pn.inbound {
+			labelX = min(pn.x, cx-halfWidth)
 		}
-		fmt.Fprintf(&b, `<text class="graph-node-label" x="%d" y="%d" text-anchor="%s">%s</text>`,
-			pn.x, pn.y-graphNodeR-6, anchor, html.EscapeString(trimGraphLabel(refTitle(pn.ref))))
+		labelY, angle := pn.y-graphNodeR-10, -math.Pi/2
+		if pn.y >= cy {
+			labelY, angle = pn.y+graphNodeR+18, math.Pi/2
+		}
+		dendrites(&b, somaSpec{x: pn.x, y: pn.y, r: graphNodeR, seed: pn.ref.Path, label: angle})
+		fmt.Fprintf(&b, `<circle class="%s" cx="%d" cy="%d" r="%d"/>`, html.EscapeString(cls), pn.x, pn.y, graphNodeR)
+		fmt.Fprintf(&b, `<text class="graph-node-label" x="%d" y="%d" text-anchor="middle">%s</text>`,
+			labelX, labelY, html.EscapeString(label))
 		fmt.Fprintf(&b, `<title>%s — %s</title></a>`, html.EscapeString(pn.ref.Path), html.EscapeString(pn.ref.World))
 	}
 	if inMore > 0 {
@@ -147,25 +159,21 @@ type placedNode struct {
 }
 
 // arcNodes spreads refs over half of arc: the left half for backlinks, the
-// right half for outbound links. A single node sits on the pole of its side.
+// right half for outbound links. A single node sits at mid-height.
 func arcNodes(refs []domain.Ref, arc ellipse, inbound bool) []placedNode {
 	out := make([]placedNode, 0, len(refs))
 	for j, r := range refs {
-		var frac float64
-		if len(refs) > 1 {
-			frac = float64(j) / float64(len(refs)-1)
-		} else {
-			frac = 0.5
-		}
-		// Sweep top→bottom across the half; mirror to the correct side.
-		angle := -math.Pi/2 + frac*math.Pi
+		// Space labels evenly in height. Half a slot above and below
+		// keeps the two arcs from sharing clickable nodes at the poles.
+		y := (2*float64(j)+1)/float64(len(refs)) - 1
+		x := math.Sqrt(1 - y*y)
 		if inbound {
-			angle = math.Pi - angle
+			x = -x
 		}
 		out = append(out, placedNode{
 			ref:     r,
-			x:       arc.cx + int(float64(arc.rx)*math.Cos(angle)),
-			y:       arc.cy + int(float64(arc.ry)*math.Sin(angle)),
+			x:       arc.cx + int(math.Round(float64(arc.rx)*x)),
+			y:       arc.cy + int(math.Round(float64(arc.ry)*y)),
 			inbound: inbound,
 		})
 	}

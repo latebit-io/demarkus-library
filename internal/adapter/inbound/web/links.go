@@ -75,6 +75,10 @@ func linkifyCatalogPaths(fragment, world string) string {
 }
 
 func linkifyNode(n *html.Node, world string) {
+	// Scope the column rules to LOOKUP results, never tables in prose.
+	if n.DataAtom == atom.Table {
+		setClass(n, "catalog")
+	}
 	if n.DataAtom == atom.Td && n.FirstChild != nil && n.FirstChild == n.LastChild &&
 		n.FirstChild.Type == html.TextNode {
 		if p := strings.TrimSpace(n.FirstChild.Data); catalogPath.MatchString(p) {

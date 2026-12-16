@@ -1,15 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="demarkus Library">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="demarkus Library">
   <style>
-    .ground { fill: #f7f3ea }
-    .spine { fill: #1d2733 }
-    .mark { fill: #8250df }
+    :root { color: #1c1d19 }
     @media (prefers-color-scheme: dark) {
-      .ground { fill: #101418 }
-      .spine { fill: #d8e1ea }
+      :root { color: #faf9f3 }
     }
   </style>
-  <rect class="ground" width="32" height="32" rx="6"/>
-  <rect class="spine" x="7" y="8" width="4" height="16" rx="1"/>
-  <rect class="spine" x="13" y="8" width="4" height="16" rx="1"/>
-  <rect class="mark" x="19" y="8" width="6" height="16" rx="1"/>
+  <g id="planet" transform="translate(24 24) scale(1.12) rotate(-25)">
+    <path fill="var(--accent, #ef4316)" d="
+      M-18.87-2.23 A19 19 0 0 1 10.6-15.77 A7.25 7.25 0 0 0 18.63-3.73
+      A19 19 0 0 1 18.87-2.23 Q0 9.93-18.87-2.23Z
+      M-18.93 1.6 Q0 12.7 18.93 1.6 A19 19 0 0 1 18.73 3.22
+      Q0 15.49-18.73 3.22 A19 19 0 0 1-18.93 1.6Z
+      M-17.26 7.94 Q0 17.36 17.26 7.94 A19 19 0 0 1-17.26 7.94Z"/>
+    <circle cx="15" cy="-10" r="4.8" fill="currentColor"/>
+  </g>
 </svg>

@@ -27,17 +27,19 @@
              opacity: .12; color: var(--ink); }
     .login-graph .edges line { stroke: currentColor; stroke-width: .7; }
     .login-graph .node { fill: currentColor; }
+    .login-graph .hub { fill: var(--accent); }
     .card { position: relative; z-index: 1;
             max-width: 26rem; padding: 4rem 1.25rem;
             background: radial-gradient(60% 60% at 50% 50%, var(--paper) 55%, transparent);
             border-radius: 1rem; }
-    p { color: var(--muted); }
+    p { color: var(--muted); text-wrap: balance; }
     p.error { color: var(--danger); }
-    .card img.brand-logo { max-height: 3.2rem; max-width: 14rem; margin-bottom: .6rem; }
-    button { font: inherit; padding: .5rem 1.4rem; border-radius: 3px;
+    .card img.brand-logo { max-height: 3.2rem; max-width: min(14rem, 100%); margin-bottom: .6rem; }
+    .card .brand-mark { width: 3.2rem; height: 3.2rem; margin-bottom: .6rem; }
+    button { font: 580 1rem/1.62 var(--font-ui); padding: .5rem 1.4rem; border-radius: 3px;
              border: 1px solid var(--ink); background: var(--ink); color: var(--paper);
              cursor: pointer; }
-    button:hover { background: transparent; color: var(--ink); }
+    button:hover { background: var(--accent-ink); border-color: var(--accent-ink); }
   </style>
   {{- with themeCSS }}
   <!-- Operator theme (DEMARKUS_THEME_CSS) — last, so the turnstile rebrands
@@ -208,7 +210,7 @@
     </g>
   </svg>
   <main class="card">
-    {{ with logoURL "" }}<img class="brand-logo" src="{{ . }}" alt="">{{ end }}
+    {{ with logoURL "" }}<img class="brand-logo" src="{{ . }}" alt="">{{ else }}{{template "stock-mark" ""}}{{ end }}
     <h1>{{ brand "" }}</h1>
     <p>Sign in with your organization to enter the reading room.</p>
     {{ if .Error }}<p class="error">{{ .Error }}</p>{{ end }}

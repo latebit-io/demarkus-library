@@ -55,11 +55,11 @@
           {{- end }}
           <label>title
             <input type="text" name="title" value="{{ .DocTitle }}"
-                   placeholder="document title">
+                   placeholder="Document title">
           </label>
           <label>tags
             <input type="text" name="tags" value="{{ .Tags }}"
-                   placeholder="comma, separated, tags">
+                   placeholder="Separate tags with commas">
           </label>
           <label>status
             <select name="status">
@@ -87,23 +87,24 @@
           <!-- The preview POST submits just this field (outside the form), so
                the hidden _csrf isn't sent — carry the token as a header for the
                legacy fallback (modern browsers pass via Sec-Fetch-Site). -->
-          <textarea class="edit-body" name="body" rows="28" spellcheck="true"
+          <textarea class="edit-body" name="body" rows="28" spellcheck="true" aria-label="Document markdown" placeholder="Write in Markdown…"
                     hx-post="/w/{{ .WorldPath }}/preview"
                     hx-trigger="load, keyup changed delay:400ms"
                     hx-headers='{"X-CSRF-Token": "{{ csrf }}"}'
                     hx-target="#edit-preview" hx-swap="innerHTML">{{ .Body }}</textarea>
           <!-- Preview: the same renderer the reader sees. -->
-          <article id="edit-preview" class="edit-preview doc-body"></article>
+          <article id="edit-preview" class="edit-preview doc-body" aria-label="Document preview"></article>
         </div>
       </form>
     </div>
   </main>
+  {{template "palette" .}}
 </body>
 </html>{{end}}
 
 {{- /* The actions live in the metadata row, beside the last field — the desk's
        controls stay above the fold instead of below a viewport-tall split. */}}
 {{define "edit-actions"}}<div class="edit-actions">
-  <button type="submit" class="edit-save">{{ if .Create }}create{{ else if .Append }}append{{ else }}save{{ end }}</button>
-  <a class="edit-cancel" hx-boost="false" href="{{ .CancelURL }}">cancel</a>
+  <button type="submit" class="edit-save">{{ if .Create }}Create{{ else if .Append }}Append{{ else }}Save{{ end }}</button>
+  <a class="edit-cancel" hx-boost="false" href="{{ .CancelURL }}">Cancel</a>
 </div>{{end}}

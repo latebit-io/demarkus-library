@@ -8,7 +8,7 @@
 {{define "pane-address"}}{{ or .Label .World }}{{ .Path }}{{end}}
 
 {{define "pane"}}{{if eq .Mode "spine"}}{{template "spine" .}}{{else}}<section class="pane {{ .Mode }}" data-kind="{{ .Kind }}" data-key="{{template "pane-address" .}}">
-  <header class="pane-head"><a href="{{ .FocusURL }}"><code>{{template "pane-address" .}}</code></a>{{if .MarkURL}}{{template "copy-mark" .MarkURL}}{{end}}{{if .HeadStatus}} <span class="status status-{{ .HeadStatus }}">{{ .HeadStatus }}</span>{{end}}{{if .ReaderURL}} <a class="reader-link" href="{{ .ReaderURL }}">reader</a>{{end}}{{if .MetaURL}} <a class="reader-link" href="{{ .MetaURL }}">meta</a>{{end}}{{if .AskURL}} <a class="reader-link ask-link" href="{{ .AskURL }}" title="Ask {{ librarian }} about this document">ask</a>{{end}}{{if .Librarian}}{{if .Librarian.Ask}}{{template "librarian-reset" .Librarian.Ask}}{{end}}{{end}}</header>
+  <header class="pane-head"><a href="{{ .FocusURL }}"><code>{{template "pane-address" .}}</code></a>{{if .MarkURL}}{{template "copy-mark" .MarkURL}}{{end}}{{if .HeadStatus}} <span class="status status-{{ .HeadStatus }}">{{ .HeadStatus }}</span>{{end}}{{if .ReaderURL}} <a class="reader-link" href="{{ .ReaderURL }}">reader</a>{{end}}{{if .MetaURL}} <a class="reader-link" href="{{ .MetaURL }}">meta</a>{{end}}{{if .AskURL}} <a class="reader-link ask-link" href="{{ .AskURL }}" title="Ask {{template "librarian-in-prose" .}} about this document">ask</a>{{end}}{{if .Librarian}}{{if .Librarian.Ask}}{{template "librarian-reset" .Librarian.Ask}}{{end}}{{end}}</header>
   {{- if .LiveURL }}
   {{template "live-edition" .}}
   {{- end }}
@@ -162,11 +162,11 @@
 {{define "dock"}}
 <details class="dock" open>
   <summary class="dock-head">trail</summary>
-  <div class="dock-body">
+  <div class="dock-body" role="navigation" aria-label="Reading trail">
     <ol class="dock-trail">
       {{- range .Entries }}
-      <li class="dock-entry{{if .Active}} active{{end}}{{if not .First}}{{if .Walked}} walked{{else}} jumped{{end}}{{end}}">
-        {{- if .ShowWorld }}<span class="dock-world">{{ .World }}</span>{{ end }}
+      <li class="dock-entry{{if .Active}} active{{end}}{{if not .First}}{{if .Walked}} walked{{else}} jumped{{end}}{{end}}"{{if .Active}} aria-current="step"{{end}}>
+        {{- if and .ShowWorld (ne .World .Label) }}<span class="dock-world">{{ .World }}</span>{{ end }}
         <a class="dock-link" href="{{ .URL }}">{{ .Label }}</a>
       </li>
       {{- end }}
@@ -193,8 +193,8 @@
      pane-scroll room, where the margin is not docked. Same close grammar as
      the reader: scrim, ✕, Esc (islands.js clicks the reader-close), Back. */}}
 {{define "meta-overlay"}}<div class="reader-backdrop meta-backdrop">
-  <a class="reader-scrim" href="{{ .CloseURL }}" aria-label="Close metadata"></a>
-  <div class="reader-panel meta-panel" role="dialog" aria-modal="true" aria-label="Document metadata">
+  <a class="reader-scrim" href="{{ .CloseURL }}" tabindex="-1" aria-hidden="true"></a>
+  <div class="reader-panel meta-panel" tabindex="-1" role="dialog" aria-modal="true" aria-label="Document metadata">
     <a class="reader-close" href="{{ .CloseURL }}" title="Close (Esc)" aria-label="Close metadata">✕</a>
     <p class="meta-title"><code>{{ .MetaPane.World }}{{ .MetaPane.Path }}</code></p>
     {{template "doc-meta" .MetaPane}}
@@ -202,8 +202,8 @@
 </div>{{end}}
 
 {{define "reader"}}<div class="reader-backdrop">
-  <a class="reader-scrim" href="{{ .CloseURL }}" aria-label="Close reader"></a>
-  <div class="reader-panel" role="dialog" aria-modal="true" aria-label="Reader">
+  <a class="reader-scrim" href="{{ .CloseURL }}" tabindex="-1" aria-hidden="true"></a>
+  <div class="reader-panel" tabindex="-1" role="dialog" aria-modal="true" aria-label="Reader">
     <a class="reader-close" href="{{ .CloseURL }}" title="Close (Esc)" aria-label="Close reader">✕</a>
     <div class="pane-cols">
       <article class="doc-body"{{if .Reader.MarkURL}} data-mark="{{ .Reader.MarkURL }}"{{end}}>

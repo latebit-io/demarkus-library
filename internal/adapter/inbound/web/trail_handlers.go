@@ -80,16 +80,9 @@ type paneVM struct {
 	Path        string
 	Content     template.HTML
 
-	HasMargin   bool // focused document pane: render the trust signals
-	Status      string
-	Type        string // OKF `type`: the document kind (grouped with Tags/Modified in doc-meta)
-	Tags        []tagLink
-	Properties  []domain.Property
-	Modified    string
-	Version     string
-	Agent       string
-	Writer      string            // the document's user key; User is the session identity
-	Meta        []domain.Property // every other out-of-band metadata key, sorted
+	HasMargin bool // focused document pane: render the trust signals
+	Status    string
+	catalogRecord
 	MarkURL     string
 	EscapeCopy  bool             // no pane head here (overlay, permalink): the escape row carries the copy button
 	Librarian   *librarianPaneVM // the librarian pane's transcript + ask form (kind "a" only)
@@ -105,14 +98,8 @@ type paneVM struct {
 	AppendURL   string           // margin affordance: append to this doc (Phase 3); only when authed
 	Backlinks   []backlinkVM     // "referenced by" — the observed-links map
 
-	// The metadata lens (pane-scroll room): MetaURL is the pane-head
-	// affordance that opens this doc's catalog record as an overlay
-	// (?meta=<i>); MetaOpen renders the record's fold pre-expanded (set on
-	// the overlay's own pane, where the record is the point). HeadStatus
-	// puts the status chip in the pane head — the marginless room's at-rest
-	// trust signal (the badge otherwise waits behind the lens).
+	// The pane head shows status and a link to the full catalog record.
 	MetaURL    string
-	MetaOpen   bool
 	HeadStatus string
 	// AskURL opens the librarian beside this document (empty ⇒ no librarian,
 	// or not a document).
@@ -472,14 +459,7 @@ func (h *ReadingHandler) paneView(ctx context.Context, req *paneRequest) paneVM 
 	// the focused pane — a lens is not a dead-end.
 	if (focused || overlay != "") && addr.Kind == paneDoc && !domain.IsListingPath(addr.Value) {
 		vm.HasMargin = true
-		vm.Type = doc.Type
-		vm.Tags = tagLinks(addr.World, doc.Tags)
-		vm.Properties = doc.Properties
-		vm.Modified = doc.Modified
-		vm.Version = doc.Version
-		vm.Agent = doc.Agent
-		vm.Writer = doc.User
-		vm.Meta = doc.Meta
+		vm.catalogRecord = recordFor(addr.World, doc)
 		// Graph/map open non-prose panes, so they exit the overlay (plain
 		// trail URLs) even in reader mode; backlinks point at docs, so they
 		// persist the overlay like any other prose link.

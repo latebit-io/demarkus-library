@@ -63,6 +63,28 @@ type tagLink struct {
 	URL  string
 }
 
+// Both permalinks and panes render the same metadata fold. Keep its fields
+// together so a new template access cannot fail on only one reading path.
+type catalogRecord struct {
+	Type       string
+	Tags       []tagLink
+	Properties []domain.Property
+	Modified   string
+	Version    string
+	Agent      string
+	Writer     string // Document author, independent of the signed-in user.
+	Meta       []domain.Property
+	MetaOpen   bool // Only the dedicated metadata overlay starts expanded.
+}
+
+func recordFor(world string, doc domain.Document) catalogRecord {
+	return catalogRecord{
+		Type: doc.Type, Tags: tagLinks(world, doc.Tags), Properties: doc.Properties,
+		Modified: doc.Modified, Version: doc.Version, Agent: doc.Agent,
+		Writer: doc.User, Meta: doc.Meta,
+	}
+}
+
 // page is the view model shared by the "page" layout and the "content" partial.
 type page struct {
 	navChrome   // the shared nav (chrome.go)
@@ -78,28 +100,17 @@ type page struct {
 	// without one; an empty margin is correct, ADR 0005 decision 8).
 	IsDoc  bool
 	Status string // trust badge: draft | wip | accepted | archived | open vocabulary
-	// OKF group (the Open Knowledge Format frontmatter): the doc-meta margin
-	// renders Type, Tags, and Modified (OKF `timestamp`) under the OKF caption —
-	// the OKF-native fields. Status/Version/Agent are demarkus catalog/provenance,
-	// not OKF, and render outside that group.
-	Type        string // OKF `type`: the document kind (empty ⇒ untyped)
-	Tags        []tagLink
-	Properties  []domain.Property // parsed body frontmatter, rendered friendly
-	Modified    string            // OKF `timestamp`: last meaningful change, verbatim
-	Version     string            // demarkus provenance
-	Agent       string            // demarkus provenance
-	Writer      string            // demarkus provenance: the user key; User is the session identity
-	Meta        []domain.Property // every other out-of-band metadata key, sorted (importance, etag, …)
-	MarkURL     string            // canonical protocol address — the escape hatch (decision 12)
-	EscapeCopy  bool              // the permalink has no pane head, so the escape row carries the copy button
-	ReaderURL   string            // unused on the single-doc permalink (reader mode is a trail lens); kept so doc-meta renders for both VMs
-	GraphURL    string            // margin affordance: open this doc's graph neighborhood (empty ⇒ no references)
-	GraphDegree int               // reference edges the graph affordance advertises
-	MapURL      string            // margin affordance: open this world's map (zoom level 2)
-	EditURL     string            // margin affordance: edit this doc (Phase 3); only when authed
-	NewURL      string            // margin affordance: create a doc in this folder (Phase 3); only when authed
-	AppendURL   string            // margin affordance: append to this doc (Phase 3); only when authed
-	Backlinks   []backlinkVM      // "referenced by" — the observed-links map (R3)
+	catalogRecord
+	MarkURL     string       // canonical protocol address — the escape hatch (decision 12)
+	EscapeCopy  bool         // the permalink has no pane head, so the escape row carries the copy button
+	ReaderURL   string       // unused on the single-doc permalink (reader mode is a trail lens); kept so doc-meta renders for both VMs
+	GraphURL    string       // margin affordance: open this doc's graph neighborhood (empty ⇒ no references)
+	GraphDegree int          // reference edges the graph affordance advertises
+	MapURL      string       // margin affordance: open this world's map (zoom level 2)
+	EditURL     string       // margin affordance: edit this doc (Phase 3); only when authed
+	NewURL      string       // margin affordance: create a doc in this folder (Phase 3); only when authed
+	AppendURL   string       // margin affordance: append to this doc (Phase 3); only when authed
+	Backlinks   []backlinkVM // "referenced by" — the observed-links map (R3)
 }
 
 // backlinkVM is one entry in the margin's "referenced by" block (R3): a
@@ -280,14 +291,7 @@ func (h *ReadingHandler) present(c *echo.Context, doc domain.Document, err error
 	if opts.doc {
 		vm.IsDoc = true
 		vm.Status = doc.Status
-		vm.Type = doc.Type
-		vm.Tags = tagLinks(opts.world, doc.Tags)
-		vm.Properties = doc.Properties
-		vm.Modified = doc.Modified
-		vm.Version = doc.Version
-		vm.Agent = doc.Agent
-		vm.Writer = doc.User
-		vm.Meta = doc.Meta
+		vm.catalogRecord = recordFor(opts.world, doc)
 		vm.MarkURL = markURL(opts.world, doc.Path)
 		vm.EscapeCopy = true
 		// The single-doc permalink view is not a trail, so its backlinks and

@@ -204,14 +204,18 @@ func TestBrandingDeskTokensRoundTrip(t *testing.T) {
 	app, brands := deskApp(t, svc)
 
 	rec := get(app, "/w/soul.demarkus.io/branding")
-	for _, want := range []string{`name="token_paper"`, `name="token_accent"`, `placeholder="light-dark(#f7f3ea, #101418)"`} {
+	for _, want := range []string{`name="token_paper"`, `name="token_accent"`, `placeholder="light-dark(#faf9f3, #181917)"`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("desk missing %q", want)
 		}
 	}
 
+	if strings.Contains(rec.Body.String(), `name="token_font-display"`) {
+		t.Error("the display face belongs in the stylesheet, not the shared token block")
+	}
+	const sheet = ":root { --font-display: Georgia, serif; }"
 	rec = postForm(app, "/w/soul.demarkus.io/branding", url.Values{
-		"name": {"Soul"}, "token_paper": {"#fbf7f0"}, "token_accent": {"#0f766e"},
+		"name": {"Soul"}, "token_paper": {"#fbf7f0"}, "token_accent": {"#0f766e"}, "css": {sheet},
 	})
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("save: %d %q", rec.Code, rec.Body.String())
@@ -222,8 +226,12 @@ func TestBrandingDeskTokensRoundTrip(t *testing.T) {
 			t.Errorf("anchor document missing %q: %q", want, body)
 		}
 	}
-	if desk := brands.Desk(t.Context(), "soul.demarkus.io"); desk.Tokens["accent"] != "#0f766e" {
-		t.Errorf("tokens did not survive the round trip: %+v", desk.Tokens)
+	if strings.Contains(body, "font-display") {
+		t.Error("display font would invalidate the whole theme on older desks")
+	}
+	desk := brands.Desk(t.Context(), "soul.demarkus.io")
+	if desk.Tokens["accent"] != "#0f766e" || desk.CSS != sheet {
+		t.Errorf("stored accent = %q, stylesheet = %q", desk.Tokens["accent"], desk.CSS)
 	}
 }
 

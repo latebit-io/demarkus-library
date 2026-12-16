@@ -110,7 +110,7 @@ func paneAddrFromRoute(href string) (paneAddr, string, bool) {
 	return addr, u.Fragment, true
 }
 
-// setClass appends a class to the anchor (post-sanitizer injection — this
+// setClass appends a class to the element (post-sanitizer injection — this
 // pass adds only our own fixed token).
 func setClass(n *html.Node, class string) {
 	for i, attr := range n.Attr {

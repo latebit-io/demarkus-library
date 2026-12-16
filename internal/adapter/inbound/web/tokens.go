@@ -21,18 +21,18 @@ var brandTokens = []string{
 
 // tokenHints are the placeholders the branding desk shows per token.
 var tokenHints = map[string]string{
-	"paper":      "light-dark(#f7f3ea, #101418)",
-	"ink":        "light-dark(#1d2733, #d8e1ea)",
-	"muted":      "light-dark(#1d273399, #d8e1ea99)",
-	"faint":      "light-dark(#1d273322, #d8e1ea2a)",
-	"font-prose": "Palatino, Georgia, serif",
+	"paper":      "light-dark(#faf9f3, #181917)",
+	"ink":        "light-dark(#1c1d19, #f2ede1)",
+	"muted":      "light-dark(#616159, #adafa4)",
+	"faint":      "light-dark(#d8d7cc, #393b36)",
+	"font-prose": "Literata, Georgia, serif",
 	"font-ui":    "system-ui, sans-serif",
 	"font-mono":  "ui-monospace, monospace",
 	"ok":         "#1a7f37",
 	"warn":       "#9a6700",
 	"danger":     "#cf222e",
 	"info":       "#0969da",
-	"accent":     "#8250df",
+	"accent":     "light-dark(#e74418, #ff7145)",
 	"margin-w":   "250px",
 	"gutter":     "2.5rem",
 }

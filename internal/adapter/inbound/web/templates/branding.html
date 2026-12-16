@@ -26,11 +26,11 @@
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <div class="edit-meta">
           <label>name
-            <input type="text" name="name" value="{{ .Name }}" placeholder="shown in the title and nav while this world is open">
+            <input type="text" name="name" value="{{ .Name }}" placeholder="Name shown in the title and navigation">
           </label>
           <div class="edit-actions">
-            <button type="submit" class="edit-save">save</button>
-            <a class="edit-cancel" hx-boost="false" href="{{ .CancelURL }}">cancel</a>
+            <button type="submit" class="edit-save">Save</button>
+            <a class="edit-cancel" hx-boost="false" href="{{ .CancelURL }}">Cancel</a>
           </div>
         </div>
 
@@ -50,7 +50,7 @@
         {{- if .IsHub }}
         <fieldset class="branding-logo">
           <legend>favicon</legend>
-          <p class="edit-append-note">This is the hub world: its name, logo, stylesheet, and favicon brand the whole room, the sign-in page included.</p>
+          <p class="edit-append-note">This is the hub world. Its name, logo, stylesheet, and favicon apply throughout the library, including the sign-in page.</p>
           {{- if .FaviconURL }}
           <p class="branding-current"><img src="{{ .FaviconURL }}" alt="current favicon"> current favicon · <label><input type="checkbox" name="clear_favicon"> remove</label></p>
           {{- end }}
@@ -61,19 +61,19 @@
 
         <fieldset class="branding-librarian">
           <legend>librarian</legend>
-          <p class="edit-append-note">How the room's AI librarian presents itself. The name replaces "Librarian" in the nav and its pane; the house instructions shape its voice and focus, but never override its grounding in the catalog.</p>
+          <p class="edit-append-note">Choose how the AI librarian appears in the navigation and in conversations. House instructions guide its tone and focus. Answers still come from the catalog.</p>
           <label>name
             <input type="text" name="librarian_name" value="{{ .LibrarianName }}" placeholder="Librarian">
           </label>
           <label>house instructions (up to {{ .InstructionsMax }} characters)
-            <textarea name="librarian_instructions" rows="4" placeholder="Answer in plain language; point newcomers to the onboarding guide first.">{{ .LibrarianInstructions }}</textarea>
+            <textarea name="librarian_instructions" rows="4" placeholder="Use plain language. Point new readers to the onboarding guide first.">{{ .LibrarianInstructions }}</textarea>
           </label>
         </fieldset>
         {{- end }}
 
         <fieldset class="branding-tokens">
           <legend>colors and type</legend>
-          <p class="edit-append-note">The room's design tokens, for this world. Set only what you want to change; a value like <code>light-dark(#f7f3ea, #101418)</code> gives light and dark schemes their own. No CSS needed.</p>
+          <p class="edit-append-note">Change only the values you need. Use <code>light-dark(#faf9f3, #181917)</code> to set separate colors for light and dark modes.</p>
           <div class="token-grid">
             {{- range .Tokens }}
             <label>{{ .Name }}
@@ -85,8 +85,8 @@
 
         <fieldset class="branding-css">
           <legend>stylesheet</legend>
-          <p class="edit-append-note">For anything the tokens above cannot express. Loads after them, and after the room theme, while this world is open.</p>
-          <textarea class="edit-body" name="css" rows="16" spellcheck="false" placeholder=":root { --paper: #f7f3ea; --ink: #1d2733; }">{{ .CSS }}</textarea>
+          <p class="edit-append-note">Add custom CSS for this world. It loads after the library theme and the settings above.</p>
+          <textarea class="edit-body" name="css" rows="16" aria-label="World stylesheet" spellcheck="false" placeholder=":root { --paper: #f7f3ea; --ink: #1d2733; }">{{ .CSS }}</textarea>
           {{- if .CSS }}
           <label><input type="checkbox" name="clear_css"> remove the stylesheet</label>
           {{- end }}
@@ -94,5 +94,6 @@
       </form>
     </div>
   </main>
+  {{template "palette" .}}
 </body>
 </html>{{end}}
