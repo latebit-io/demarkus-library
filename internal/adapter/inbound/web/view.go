@@ -106,9 +106,9 @@ func NewView() (*View, error) {
 			"librarian":  func() string { return "" },
 			"version":    func() string { return "" },
 			"scheme":     func() string { return "" },
-			// Static: shared by previewize and the preview-link template.
-			"previewTrigger": func() string { return previewTrigger },
-			"stockBrand":     DefaultBranding,
+			// Static functions keep the same values across requests.
+			"stockBrand":  DefaultBranding,
+			"creditParts": creditParts,
 		}).
 		ParseFS(templatesFS, "templates/*.html")
 	if err != nil {

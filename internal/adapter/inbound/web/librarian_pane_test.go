@@ -407,7 +407,11 @@ func TestLibrarianPane_ExchangeShowsWorkAndSources(t *testing.T) {
 		`<details class="ask-steps"><summary>2 steps</summary>`,
 		`<li>surveyed the worlds</li>`,
 		`<li>opened <a href="/t/w.io/d/x.md/~/a/~/w.io/d/ops/deploy.md">w.io/ops/deploy.md</a></li>`,
-		`<span class="ask-sources-label">sources</span> <a class="ask-source" href="/t/w.io/d/x.md/~/a/~/w.io/d/ops/deploy.md" title="w.io/ops/deploy.md">Deploy runbook</a>`,
+		`<h3 class="ask-sources-label">Sources <span>1</span></h3>`,
+		`<li class="ask-source"><span class="preview-host" hx-get="/w/w.io/preview/ops/deploy.md"`,
+		`href="/t/w.io/d/x.md/~/a/~/w.io/d/ops/deploy.md"`,
+		`<span>Deploy runbook</span><span class="preview-detail">w.io/ops/deploy.md</span></a>`,
+		`placeholder="Ask a follow-up…"`,
 		`stopped before an answer`,
 		`<form class="ask-reset" method="post" action="/a/new">`, // start over, in the pane head
 	} {
@@ -435,7 +439,7 @@ func TestLibrarianPane_CitationsOfferOpenAll(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/t/w.io/d/x.md/~/a", http.NoBody))
 	body := rec.Body.String()
-	want := `Deploy runbook</a> <a class="ask-open" href="/t/w.io/d/x.md/~/a/~/w.io/d/ops/deploy.md/~/w.io/d/ops/rollback.md?focus=2">open the 2 cited documents as panes</a></p>`
+	want := `<a class="ask-open" href="/t/w.io/d/x.md/~/a/~/w.io/d/ops/deploy.md/~/w.io/d/ops/rollback.md?focus=2">Open 2 cited documents`
 	if !strings.Contains(body, want) {
 		t.Errorf("sources line missing %q\nbody:\n%.4000s", want, body)
 	}
@@ -465,6 +469,7 @@ func TestLibrarianPane_EmptyOffersStartersAboutTheDocInView(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`name="preset" value="Summarize this document" formnovalidate`,
+		`<span>Reading</span> <span class="preview-host" hx-get="/w/w.io/preview/x.md"`,
 		`<textarea class="ask-input" name="question"`,
 		` autofocus>`, // the focused librarian takes the cursor
 	} {
@@ -537,6 +542,58 @@ func TestLibrarianPane_StreamsItsSources(t *testing.T) {
 		body := get(roomApp(t, room), "/t/w.io/d/x.md/~/a").Body.String()
 		if got := strings.Contains(body, `hx-sse:connect="`+LiveSourcesPath+`"`); got != tt.want {
 			t.Errorf("%s: stream = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestLibrarianContextFollowsFocus(t *testing.T) {
+	t.Parallel()
+
+	svc := &fakeReading{docs: map[string]domain.Document{
+		"/a.md": {Title: "Before", Path: "/a.md", HTML: "<p>Before</p>"},
+		"/b.md": {Title: "After", Path: "/b.md", HTML: "<p>After</p>"},
+	}, errs: map[string]error{"/gone.md": domain.ErrNotFound}}
+	app := roomApp(t, NewRoom(svc, "w.io", "/index.md").WithLibrarian(&fakeLibrarian{}))
+	// The form and starter questions use the same selection the POST sends.
+	for _, tc := range []struct{ trail, title string }{
+		{"w.io/d/a.md/~/a", "Before"},
+		{"a/~/w.io/d/b.md", "After"},
+		{"w.io/d/a.md/~/a/~/w.io/d/b.md?focus=2", "After"},
+		{"w.io/d/gone.md/~/a", ""},
+		{"u/~/a", ""},
+	} {
+		body := get(app, "/t/"+tc.trail).Body.String()
+		_, scope, ok := strings.Cut(body, `id="ask-context"`)
+		scope, _, _ = strings.Cut(scope, "</div>")
+		hasDoc := tc.title != ""
+		if !ok || strings.Contains(scope, "preview-host") != hasDoc ||
+			(hasDoc && !strings.Contains(scope, ">"+tc.title+"</a>")) ||
+			strings.Contains(body, "Summarize this document") != hasDoc {
+			t.Errorf("%s: scope = %.400s, want %q", tc.trail, scope, tc.title)
+		}
+	}
+}
+
+func TestLibrarianSourcesDistinguishPathsAndUncitedReads(t *testing.T) {
+	t.Parallel()
+	lib := &fakeLibrarian{history: []domain.LibrarianExchange{{
+		Question: "where?", Answer: `See <a href="mark://w.io/ops/start.md">ops</a>.`,
+		Sources: []domain.LibrarianSource{
+			{World: "w.io", Path: "/ops/start.md", Title: "Start"},
+			{World: "w.io", Path: "/team/start.md", Title: "Start"},
+			{World: "w.io", Path: "/team/guide.md"},
+		},
+	}}}
+	body := get(librarianApp(t, lib), "/t/a").Body.String()
+	for _, want := range []string{
+		`Sources <span>3</span>`,
+		`<span>Start</span><span class="preview-detail">w.io/ops/start.md</span>`,
+		`<span>Start</span><span class="preview-detail">w.io/team/start.md</span>`,
+		`<span>guide</span><span class="preview-detail">w.io/team/guide.md</span>`,
+		`<a class="ask-open" href="/t/a/~/w.io/d/ops/start.md">Open cited document`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
 		}
 	}
 }

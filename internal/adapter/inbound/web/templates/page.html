@@ -8,11 +8,8 @@
        pane's live answers; htmx 4 loads it by inclusion (no hx-ext).
        Vendored + pinned like htmx itself. -->
   <script src="/static/hx-sse.min.js"></script>
-  <!-- Islands loader — every scripted concession in one file: mermaid +
-       KaTeX (ADR 0003) and the trail canvas's scroll-focused-pane-into-view
-       snippet (pre-agreed in ADR 0005's consequences as the trail engine's
-       only new JS). Tiny; the heavy vendored libs load lazily, only on
-       pages that need them. -->
+  <!-- The reading room's interactions. Heavier rendering libraries load
+       on demand, only on pages with diagrams or math. -->
   <script src="/static/islands.js" defer></script>
   <link rel="stylesheet" href="/static/chroma.css">
   <!-- The room's stylesheet (static/library.css): the Tufte pane, the trail
@@ -51,49 +48,59 @@
 {{/* A renamed room without its own logo stays text-only. The mark uses
      the page's ink and accent, including a reader-selected dark scheme. */}}
 {{define "stock-mark"}}{{if eq (brand .) stockBrand.Name}}<svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><use href="/static/favicon.svg#planet"></use></svg>{{end}}{{end}}
+{{define "world-mark"}}{{ with logoURL . }}<img src="{{ . }}" alt="">{{ else }}{{template "stock-mark" .}}{{ end }}{{end}}
 
-{{define "nav"}}{{template "world-theme" .}}{{template "svg-defs"}}<template id="copy-mark-proto">{{template "copy-mark" ""}}</template><nav>
-    <a class="brand" href="/">{{ with logoURL .World }}<img src="{{ . }}" alt="">{{ else }}{{template "stock-mark" .World}}{{ end }}{{ brand .World }}</a>
-    <span class="world">{{ or .Place .World }}</span>
-    <!-- Search affordance: a real link to the catalog page (works with JS off);
-         islands.js intercepts the click to open the ⌃K palette overlay instead. -->
-    <a class="nav-search nav-key" href="/search" title="Search (⌃K)" hx-boost="false">Search <kbd>⌃K</kbd></a>
-    {{- /* The overlays, named with their hotkeys so the keys are discoverable.
-           Real permalinks: islands.js opens the overlay on the canvas instead. */ -}}
+{{define "nav"}}{{template "world-theme" .}}{{template "svg-defs"}}<template id="copy-mark-proto">{{template "copy-mark" ""}}</template>
+<nav class="masthead" aria-label="Library">
+  <div class="nav-place">
+    <a class="brand" href="/">{{template "world-mark" .World}}<span>{{ brand .World }}</span></a>
+    {{- with or .Place .World }}<span class="world">{{ . }}</span>{{ end }}
+  </div>
+  {{- if or .OverlayGraphURL .OverlayMapURL .ActivityURL .LibrarianURL }}
+  <div class="nav-links">
+    {{- /* Graph and map open overlays. Activity and the librarian join the trail. */}}
     {{- if .OverlayGraphURL }}
-    <a class="nav-key graph-open" href="{{ .OverlayGraphURL }}" title="Reference graph, {{ .OverlayGraphDegree }} linked (g)" hx-boost="false">Graph <kbd>g</kbd> <span class="degree">{{ .OverlayGraphDegree }}</span></a>
+    <a class="nav-key graph-open" href="{{ .OverlayGraphURL }}" title="Reference graph, {{ .OverlayGraphDegree }} linked (g)" aria-keyshortcuts="g" hx-boost="false">Graph <kbd>g</kbd> <span class="degree">{{ .OverlayGraphDegree }}</span></a>
     {{- end }}
     {{- if .OverlayMapURL }}
-    <a class="nav-key map-open" href="{{ .OverlayMapURL }}" title="World map (m)" hx-boost="false">Map <kbd>m</kbd></a>
+    <a class="nav-key map-open" href="{{ .OverlayMapURL }}" title="World map (m)" aria-keyshortcuts="m" hx-boost="false">Map <kbd>m</kbd></a>
     {{- end }}
     {{- if .ActivityURL }}
-    <!-- The activity door: joins the current trail like the librarian's. -->
-    <a class="nav-key nav-activity" href="{{ .ActivityURL }}" title="Recent activity (v)">Activity <kbd>v</kbd></a>
+    <a class="nav-key nav-activity" href="{{ .ActivityURL }}" aria-keyshortcuts="v" title="Recent activity (v)">Activity <kbd>v</kbd></a>
     {{- end }}
     {{- if .LibrarianURL }}
-    <!-- The librarian door: joins the CURRENT trail, so the conversation
-         arrives with the reader's context (Phase 4). -->
-    <a class="nav-key nav-librarian" href="{{ .LibrarianURL }}" title="Ask {{template "librarian-in-prose" .}} (a)">{{ librarian }} <kbd>a</kbd></a>
+    <a class="nav-key nav-librarian" href="{{ .LibrarianURL }}" aria-keyshortcuts="a" title="Ask {{template "librarian-in-prose" .}} (a)">{{ librarian }} <kbd>a</kbd></a>
     {{- end }}
-    {{- /* The reader's scheme (scheme.go): a plain form with JS off; htmx posts
-           it in place, and islands.js repaints and hides it under a forcing theme. */}}
+  </div>
+  {{- end }}
+  <a class="nav-search nav-key" href="/search" title="Search (⌃K)" aria-keyshortcuts="Control+k Meta+k" hx-boost="false">
+    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+    <span>Search</span> <kbd aria-hidden="true">⌃K</kbd>
+  </a>
+  <button type="button" class="nav-menu" popovertarget="library-options" aria-label="Library menu" title="Appearance{{if .Authenticated}} and account{{end}}">
+    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+  </button>
+  <div id="library-options" class="paper-menu" popover>
+    {{- /* A theme that enforces one scheme hides this whole form. */}}
     {{- $scheme := scheme }}
-    {{- /* replace: the last click is the one saved, as it is the one shown. */}}
     <form class="scheme" method="post" action="/scheme" hx-post="/scheme" hx-swap="none" hx-sync="this:replace" aria-label="Color scheme">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button type="submit" name="scheme" value="auto" title="Follow the system" aria-pressed="{{ eq $scheme "auto" }}" aria-label="auto">◐<span class="scheme-word"> auto</span></button>
-      <button type="submit" name="scheme" value="light" title="Light" aria-pressed="{{ eq $scheme "light" }}" aria-label="light">○<span class="scheme-word"> light</span></button>
-      <button type="submit" name="scheme" value="dark" title="Dark" aria-pressed="{{ eq $scheme "dark" }}" aria-label="dark">●<span class="scheme-word"> dark</span></button>
+      <span class="menu-label">Appearance</span>
+      <button type="submit" name="scheme" value="auto" title="Follow the system" aria-pressed="{{ eq $scheme "auto" }}">Auto</button>
+      <button type="submit" name="scheme" value="light" title="Light" aria-pressed="{{ eq $scheme "light" }}">Light</button>
+      <button type="submit" name="scheme" value="dark" title="Dark" aria-pressed="{{ eq $scheme "dark" }}">Dark</button>
     </form>
     {{- if .Authenticated }}
-    {{- if .User }}<span class="user" title="signed in as">{{ .User }}</span>{{ end }}
-    <!-- Real form, POST: logout is a state change and works without JS.
-         hx-boost off so the redirect to /login is a full page load. -->
     <form method="post" action="/logout" hx-boost="false">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
+      {{- if .User }}
+      <span class="menu-label">Signed in as</span>
+      <span class="user">{{ .User }}</span>
+      {{- end }}
       <button type="submit" class="signout">Sign out</button>
     </form>
     {{- end }}
+  </div>
 </nav>{{end}}
 
 {{/* Every full page opens here, so each one carries the reader's scheme
@@ -101,12 +108,9 @@
 {{define "html-open"}}<!doctype html>
 <html lang="en" data-scheme="{{ scheme }}">{{end}}
 
-{{/* The htmx attributes every <body> carries (page, canvas, edit). hx-boost:
-     in-app navigation swaps without a full reload; the server still renders
-     every page, so links work with JS off too. htmx 4 inherits nothing
-     implicitly, hence :inherited. hx-status: htmx 4 swaps 4xx/5xx bodies by
-     default; fragments keep the htmx 2 rule (no swap, no URL push), and a
-     failed page navigation reloads in full to show the error page (islands.js). */}}
+{{/* Boost links across page, canvas and editor. htmx 4 requires explicit
+     inheritance. Leave failed fragments alone and let islands.js reload
+     failed page navigations to show the server's error page. */}}
 {{define "hx-body"}}hx-boost:inherited="true" hx-status:4xx:inherited="swap:none push:false" hx-status:5xx:inherited="swap:none push:false"{{end}}
 
 {{define "page"}}{{template "html-open"}}

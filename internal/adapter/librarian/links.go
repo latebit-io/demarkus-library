@@ -65,6 +65,8 @@ func (t *linksTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Too
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "mark://%s%s\n", ref.World, ref.Path)
+	refs := append([]domain.Ref{ref}, outbound...)
+	returned(ctx, call.ID, append(refs, hood.In...))
 	if len(outbound) == 0 && len(hood.In) == 0 {
 		b.WriteString("No links found and no backlinks observed yet.\n")
 		return nibagent.ToolResult{Content: b.String()}
@@ -92,6 +94,8 @@ func (t *linksTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Too
 // first-seen order, each once. Anchors, listings, and external links are not
 // document links.
 func outboundRefs(fragment, world, basePath string) []domain.Ref {
+	// A pinned edition is still in the original document's directory.
+	basePath = domain.DocumentPath(basePath)
 	root, err := html.Parse(strings.NewReader(fragment))
 	if err != nil {
 		return nil

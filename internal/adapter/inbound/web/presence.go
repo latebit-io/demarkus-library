@@ -46,7 +46,7 @@ func showPresence(c *echo.Context, presence port.Presence, pane *paneVM) {
 	case pane.Floor != nil:
 		pane.Floor.Presence = whoIsHere(c, presence)
 	case pane.Activity != nil:
-		pane.Presence = whoIsHere(c, presence)
+		pane.Activity.Presence = whoIsHere(c, presence)
 	}
 }
 

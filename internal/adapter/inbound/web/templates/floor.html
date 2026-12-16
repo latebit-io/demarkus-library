@@ -1,7 +1,10 @@
 {{/* The universe pane's body (ADR 0006 §5): world door cards by default, the
      map on ?view=map. The bar carries the count and the switch. */}}
 {{define "floor-body"}}
-<p class="floor-bar">{{with .Summary}}<span class="floor-sum">{{ . }}</span>{{end}}{{ .Toggle }}</p>
+<div class="floor-bar">{{with .Summary}}<span class="floor-sum">{{ . }}</span>{{end}}
+  {{- with .Presence }}{{template "presence-menu" .}}{{end}}
+  {{- .Toggle }}
+</div>
 {{- if .Cards }}
 <ul class="worlds">
   {{- range .Cards }}
@@ -11,81 +14,56 @@
 {{- else }}
 {{ .Map }}
 {{- end }}
-{{- with .Pulse }}{{template "pulse" .}}{{ end }}
-{{- with .Presence }}{{template "presence" .}}{{ end }}
 {{- with version }}
 <footer class="colophon">demarkus-library {{ . }}</footer>
 {{- end }}
 {{end}}
 
-{{/* Recent activity (live_pulse.go), on the floor and in the activity pane:
-     the stream, when live, swaps the list whenever it changes for this reader.
-     Labelled, not id'd, so two sections on one canvas cannot clash. */}}
-{{define "pulse"}}<section class="pulse" aria-label="Recent activity"{{ with .StreamURL }} hx-sse:connect="{{ . }}" hx-sse:close="done"{{ end }}>
-  <h2 class="pulse-head">Recent activity</h2>
-  {{- if .Unavailable }}
-  <ol class="pulse-list"><li class="pulse-quiet">Recent activity is unavailable right now</li></ol>
-  {{- else }}
-  {{template "pulse-list" .Items}}
-  {{- end }}
-</section>{{end}}
-
-{{/* The pulse's writes, newest first: what happened to which document, and
-     the person and the agent behind it. */}}
-{{define "pulse-list"}}<ol class="pulse-list">
-  {{- range . }}
-  <li><time datetime="{{ .Stamp }}">{{ .At }}</time>
-    {{ if .Href }}<a href="{{ .Href }}">{{ .Path }}</a>{{ else }}<span class="pulse-gone">{{ .Path }}</span>{{ end }}
-    <span class="pulse-what">{{ .What }}</span>
-    <span class="pulse-world">{{ .World }}</span>
-    {{- with .Person }} <span class="pulse-by person" title="written by">{{ . }}</span>{{ end }}
-    {{- with .Agent }} <span class="pulse-by agent" title="written with">{{ . }}</span>{{ end }}</li>
-  {{- else }}
-  <li class="pulse-quiet">Nothing written since the room started listening</li>
-  {{- end }}
-</ol>{{end}}
-
-{{/* Who used the knowledge system lately (presence.go): listed with the
-     page, then fetched again as the list ages or the tab returns (islands.js). */}}
-{{define "presence"}}<section class="pulse presence" aria-label="Here lately" hx-get="/presence" hx-trigger="every 2m, refresh" hx-swap="innerHTML">{{template "presence-list" .}}</section>{{end}}
-
-{{/* The people, each with the clients seen for them: an agent, or this room. */}}
-{{define "presence-list"}}<h2 class="pulse-head">Here lately</h2>
-<ul class="pulse-list">
-  {{- range .Items }}
-  <li><time datetime="{{ .Stamp }}">{{ .At }}</time>
-    <span class="pulse-by person">{{ .Person }}</span>
-    {{- range .Clients }} <span class="pulse-by agent" title="connected with">{{ . }}</span>{{ end }}</li>
-  {{- else }}
-  <li class="pulse-quiet">{{ if $.Unavailable }}The list is unavailable right now{{ else }}No one seen lately{{ end }}</li>
-  {{- end }}
-</ul>{{end}}
-
-{{/* One world's door. The whole card enters the world's stacks (the door's
-     stretched link); sections and featured documents are links of their own
-     above it. Branding is read only for worlds the reader can open. */}}
+{{/* The cover still opens the stacks. Explore stays in the universe.
+     A portal or an unreadable world needs no catalog or branding fetch. */}}
 {{define "world-card"}}
 {{- $own := worldBrand "" }}{{ if not (or .Portal .Unreadable) }}{{ $own = worldBrand .World }}{{ end }}
 {{- $name := or $own.Name .Title .World }}
 <li class="world-card{{if .Portal}} federated{{end}}{{if .Unreadable}} gone{{end}}"{{with $own.Accent}} style="--world-accent: {{ $own.AccentCSS }}"{{end}}>
-  {{- if .Sky }}{{ .Sky }}{{ else }}<span class="world-glyph" aria-hidden="true">▤</span>{{ end }}
-  <div class="world-main">
-    <p class="world-head"><a class="world-door" href="{{ .URL }}">{{with $own.LogoURL}}<img class="world-logo" src="{{ . }}" alt="">{{end}}<span class="world-name">{{ $name }}</span></a>
-      {{- if .Portal }}<span class="world-tag">federated · sign-in</span><span class="world-chev" aria-hidden="true">↗</span>
-      {{- else if .Unreadable }}<span class="world-tag">unreadable</span>
-      {{- else }}<span class="world-chev" aria-hidden="true">›</span>{{ end }}</p>
-    {{- if ne $name .World }}
-    <p class="world-host">{{ .World }}</p>
+  <div class="world-cover">
+    {{- if .Sky }}
+    <a class="world-atlas map-open" href="{{.MapURL}}" hx-boost="false" data-map-world="{{.World}}" aria-haspopup="dialog" aria-label="World map of {{ $name }}" title="World map">{{ .Sky }}</a>
+    {{- else }}
+    <svg class="world-glyph nav-icon" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11"/><ellipse cx="16" cy="16" rx="15" ry="5" transform="rotate(-30 16 16)"/></svg>
     {{- end }}
-    {{- with .Stats }}
-    <p class="world-stats">{{ . }}</p>
-    {{- end }}
-    {{- if .Sections }}
-    <p class="world-sections">{{ range .Sections }}<a href="{{ .URL }}" title="{{ .Hint }}">{{ .Label }}</a>{{ end }}{{ with .MoreSections }}<a class="world-more" href="{{ $.URL }}">+{{ . }} more</a>{{ end }}</p>
-    {{- end }}
-    {{- if .Featured }}
-    <ul class="world-featured">{{ range .Featured }}<li><a href="{{ .URL }}" title="{{ .Hint }}">{{ .Label }}</a></li>{{ end }}</ul>
+    <div class="world-main">
+      <h2 class="world-head"><a class="world-door" href="{{ .URL }}">{{with $own.LogoURL}}<img class="world-logo" src="{{ . }}" alt="">{{end}}<span class="world-name">{{ $name }}</span></a>
+        <svg class="world-enter nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></h2>
+      {{- if ne $name .World }}<p class="world-host">{{ .World }}</p>{{end}}
+      {{- with .Stats }}<p class="world-stats">{{ . }}</p>{{end}}
+    </div>
+    {{- if .Portal }}<span class="world-tag">federated · sign-in</span>
+    {{- else if .Unreadable }}<span class="world-tag">unreadable</span>
+    {{- else if .ExploreURL }}
+    <button type="button" class="world-explore" data-world="{{.World}}" data-contents-url="{{.ExploreURL}}" aria-expanded="false">
+      <span>Explore</span><span class="sr-only"> {{ $name }}</span>
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>
+    </button>
     {{- end }}
   </div>
+  {{- if or .Sections .Featured }}
+  <div class="world-overview">
+    {{- if .Sections }}
+    <div class="world-sections">{{range .Sections}}<a href="{{ .URL }}" title="{{ .Hint }}">{{ .Label }}</a>{{end}}
+      {{- with .MoreSections }}<button type="button" class="world-more">+{{ . }} more<span class="sr-only"> sections in {{ $name }}</span></button>{{end}}
+    </div>
+    {{- end }}
+    {{- if .Featured }}
+    <ol class="world-featured">{{range .Featured}}<li><a href="{{ .URL }}" title="{{ .Hint }}">{{ .Label }}</a></li>{{end}}</ol>
+    {{- end }}
+  </div>
+  {{- end }}
+  {{- if .ExploreURL }}
+  <div class="world-inside" hidden>
+    <div class="world-summary" role="status">Loading contents…</div>
+    <button type="button" class="world-retry" hidden>Try again</button>
+    <div class="world-catalog"></div>
+  </div>
+  {{- end }}
 </li>
 {{- end}}

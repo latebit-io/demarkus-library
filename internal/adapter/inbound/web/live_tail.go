@@ -30,7 +30,7 @@ func tailOf(c *echo.Context, doc liveDoc) *liveTail {
 	if doc.editing || domain.IsListingPath(doc.path) {
 		return nil
 	}
-	t, err := streamTrail(c)
+	t, err := trailFromQuery(c.QueryParams())
 	if err != nil {
 		return nil
 	}

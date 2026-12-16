@@ -235,7 +235,7 @@ func main() {
 	// Feature-dark unless nib's llmconfig resolves an LLM provider (global
 	// llm.json or LLM_API_KEY/LLM_BASE_URL/LLM_MODEL) — without one the pane
 	// reads "not on duty" and /a/stream serves only the ?slow= soak.
-	lib := buildLibrarian(logger, reading, librarianSettings{
+	lib := buildLibrarian(logger, reading, renderer, librarianSettings{
 		defaultWorld: defaultWorld, keyStore: config.LLMKeyStore, asksPerHour: config.LibrarianAsksPerHour,
 	})
 	// In-world branding (ADR 0008): worlds brand themselves through documents
@@ -365,7 +365,7 @@ type librarianSettings struct {
 // read-only port slices. Returns nil — the feature-dark posture (plan D6) —
 // when no provider is configured; OAuth-profile auth is a nib-code concern
 // and intentionally unsupported here (servers use API keys).
-func buildLibrarian(logger *slog.Logger, reading *service.ReadingService, settings librarianSettings) port.Librarian {
+func buildLibrarian(logger *slog.Logger, reading *service.ReadingService, renderer *markdown.Renderer, settings librarianSettings) port.Librarian {
 	_, resolved := llmconfig.Resolve("")
 	if resolved.OAuthProvider != "" {
 		logger.Info("librarian disabled: OAuth LLM profiles are not supported server-side; configure an API-key profile")
@@ -391,14 +391,15 @@ func buildLibrarian(logger *slog.Logger, reading *service.ReadingService, settin
 		return nil
 	}
 	lib, err := librarian.New(librarian.Config{
-		Provider:     provider,
-		Reader:       reading,
-		Catalog:      reading,
-		Graph:        reading,
-		Map:          reading,
-		DefaultWorld: settings.defaultWorld,
-		Logger:       logger,
-		AsksPerHour:  settings.asksPerHour,
+		Provider:       provider,
+		RenderFragment: renderer.RenderFragment,
+		Reader:         reading,
+		Catalog:        reading,
+		Graph:          reading,
+		Map:            reading,
+		DefaultWorld:   settings.defaultWorld,
+		Logger:         logger,
+		AsksPerHour:    settings.asksPerHour,
 	})
 	if err != nil {
 		logger.Warn("librarian disabled", "err", err)

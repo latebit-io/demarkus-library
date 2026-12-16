@@ -61,6 +61,19 @@ func TestPreviewSnippetTruncates(t *testing.T) {
 	}
 }
 
+func TestPreviewSnippetFindsNaturalEnding(t *testing.T) {
+	opening := strings.Repeat("A café in Montréal ", 8) + "at noon"
+	if got := trimSnippet(opening + ". Audience: the whole group."); got != opening+"." {
+		t.Errorf("expected a complete sentence, got %q", got)
+	}
+	if got := trimSnippet(opening + " near the conservatory gardens"); got != opening+" near the…" {
+		t.Errorf("expected a whole word, got %q", got)
+	}
+	if got := trimSnippet(strings.Repeat("界", 200)); got != strings.Repeat("界", previewSnippetLen-1)+"…" {
+		t.Errorf("unexpected cut for unbroken text: %q", got)
+	}
+}
+
 func TestPreviewHandlerServesCard(t *testing.T) {
 	svc := &fakeReading{doc: domain.Document{
 		Title: "Architecture", Status: "accepted", Path: "/architecture.md",

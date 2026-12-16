@@ -114,7 +114,7 @@ func (h *BrandingHandler) brandingVM(c *echo.Context, world string) brandingVM {
 		Title:     "Branding: " + world,
 		World:     world,
 		WorldPath: url.PathEscape(world),
-		CancelURL: "/w/" + url.PathEscape(world) + "/u",
+		CancelURL: worldMapRoute(world),
 
 		InstructionsMax: domain.MaxLibrarianInstructions,
 	}

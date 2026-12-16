@@ -1,5 +1,11 @@
 package web
 
+import (
+	"path"
+
+	"github.com/latebit-io/demarkus-library/internal/core/domain"
+)
+
 // What each pane kind is, by its address alone, in one table: a new bare kind
 // is an entry here plus its builder in the canvas's pane loop (ADR 0012). The
 // chunk grammar of kinds with a world stays in trail.go.
@@ -33,7 +39,7 @@ var paneKinds = map[string]paneKind{
 		about: func(p paneAddr, _ Terms) string { return "tag page #" + p.Value + " in world " + p.World },
 	},
 	paneFloor: {
-		bare: true, pulse: true,
+		bare: true,
 		label: func(p paneAddr, terms Terms) (string, string) {
 			if p.World == "" {
 				return terms.UniverseLower(), ""
@@ -60,5 +66,17 @@ var paneKinds = map[string]paneKind{
 }
 
 func docPaneLabel(p paneAddr, _ Terms) (title, loc string) {
-	return docName(p.Value), p.World + p.Value
+	return docName(p), p.World + p.Value
+}
+
+// The open page has room for a full listing title. A trail step, spine
+// or recent search entry needs just the folder or world name.
+func docName(p paneAddr) string {
+	if !domain.IsListingPath(p.Value) {
+		return refTitle(domain.Ref{Path: p.Value})
+	}
+	if p.Value == "/" {
+		return p.World
+	}
+	return path.Base(p.Value)
 }

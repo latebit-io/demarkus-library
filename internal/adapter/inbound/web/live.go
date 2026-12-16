@@ -13,7 +13,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/labstack/echo/v5"
@@ -39,7 +38,7 @@ type documentReader interface {
 }
 
 // LiveHandler serves the live-edition stream, the stale-answer stream
-// (live_sources.go) and the floor's pulse (live_pulse.go).
+// (live_sources.go) and the activity feed (live_pulse.go).
 type LiveHandler struct {
 	reader  documentReader
 	watcher port.DocumentWatcher // nil = no change feed; the panes carry no stream
@@ -69,16 +68,6 @@ func liveEditionURL(doc liveDoc) string {
 		maps.Copy(query, trailQuery(doc.tail.trail, doc.tail.trail.Focus))
 	}
 	return LiveEditionPath + "?" + query.Encode()
-}
-
-// trailQuery names the pane a stream serves: the trail its links continue
-// and the pane's index on it. streamTrail reads it back.
-func trailQuery(t trail, idx int) url.Values {
-	return url.Values{"trail": {trailRest(t)}, "idx": {strconv.Itoa(idx)}}
-}
-
-func streamTrail(c *echo.Context) (trail, error) {
-	return parseTrail(c.QueryParam("trail"), c.QueryParam("idx"), "")
 }
 
 // liveWatchable reports a shown edition that can move on: a document or a

@@ -340,15 +340,15 @@ func TestDescribe_NarratesToolCalls(t *testing.T) {
 		want             domain.LibrarianStep
 	}{
 		{"worlds", "worlds", "{}", domain.LibrarianStep{Text: "surveyed the worlds"}},
-		{"find in a world", "find", `{"query":"deploy","world":"soul"}`, domain.LibrarianStep{Text: `searched names for "deploy" in soul`}},
-		{"body lookup", "lookup", `{"query":"sysctl","tag":"ops","full_text":true}`, domain.LibrarianStep{Text: `looked up "sysctl" tagged #ops in section text`}},
+		{"find in a world", "find", `{"query":"deploy","world":"soul"}`, domain.LibrarianStep{Text: `searched names for "deploy" in soul`, Visit: domain.LibrarianVisit{Subject: "deploy"}}},
+		{"body lookup", "lookup", `{"query":"sysctl","tag":"ops","full_text":true}`, domain.LibrarianStep{Text: `looked up "sysctl" tagged #ops in section text`, Visit: domain.LibrarianVisit{Subject: "sysctl #ops"}}},
 		{"open", "open", `{"path":"/ops/deploy.md"}`, domain.LibrarianStep{Text: "opened", Ref: deploy}},
-		{"open a section", "open", `{"path":"/ops/deploy.md#steps"}`, domain.LibrarianStep{Text: "opened §steps of", Ref: deploy}},
+		{"open a section", "open", `{"path":"/ops/deploy.md#steps"}`, domain.LibrarianStep{Text: "opened §steps of", Ref: deploy, Visit: domain.LibrarianVisit{Subject: "#steps"}}},
 		{"links", "links", `{"path":"/ops/deploy.md"}`, domain.LibrarianStep{Text: "traced the links of", Ref: deploy}},
 		{"versions", "versions", `{"path":"/ops/deploy.md","world":"root"}`, domain.LibrarianStep{Text: "listed the editions of", Ref: deploy}},
 		{"recent default window", "recent", `{}`, domain.LibrarianStep{Text: "checked what changed in the last 7 days"}},
 		{"recent in a world", "recent", `{"days":1,"world":"soul"}`, domain.LibrarianStep{Text: "checked what changed in the last day in soul"}},
-		{"map default world", "map", `{}`, domain.LibrarianStep{Text: "mapped world root"}},
+		{"map default world", "map", `{}`, domain.LibrarianStep{Text: "mapped world root", Visit: domain.LibrarianVisit{Subject: "root"}}},
 		{"malformed falls back raw", "open", `{"force":true}`, domain.LibrarianStep{Text: "open force=true"}},
 		{"unknown tool falls back raw", "mystery", `{"a":"b"}`, domain.LibrarianStep{Text: `mystery a="b"`}},
 	}

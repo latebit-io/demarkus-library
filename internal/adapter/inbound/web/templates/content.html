@@ -1,84 +1,3 @@
-{{define "doc-meta"}}<div class="doc-meta">
-      <p><span class="status status-{{ .Status }}">{{ .Status }}</span></p>
-      {{- /* Tags stay out of the fold: they are lateral navigation (tag
-             pages), not record-keeping. */ -}}
-      {{- if .Tags }}
-      <ul class="tags">
-        {{- range .Tags }}
-        <li><a href="{{ .URL }}">{{ .Name }}</a></li>
-        {{- end }}
-      </ul>
-      {{- end }}
-      {{- /* The catalog record folds behind a zero-JS <details> (the dock
-             idiom): the margin leads with signal (status, tags, backlinks,
-             affordances); the ledger — OKF fields, provenance, hashes,
-             frontmatter properties — is one click away. Nothing cataloged
-             is hidden, it just waits to be asked. */ -}}
-      {{- if or .Type .Modified .Version .Agent .Writer .Meta .Properties }}
-      <details class="meta-fold"{{if .MetaOpen}} open{{end}}>
-        <summary class="meta-head">metadata</summary>
-        {{- if or .Type .Modified }}
-        <section class="okf" aria-label="Open Knowledge Format">
-          <p class="meta-head">OKF</p>
-          <dl class="okf-fields">
-            {{- if .Type }}<dt>type</dt><dd>{{ .Type }}</dd>{{ end }}
-            {{- if .Modified }}<dt>timestamp</dt><dd>{{ .Modified }}</dd>{{ end }}
-          </dl>
-        </section>
-        {{- end }}
-        {{- if or .Version .Agent .Writer }}
-        <dl class="provenance">
-          {{- if .Version }}<dt>version</dt><dd><a href="/w/{{ .WorldPath }}/versions{{ .Path }}">{{ .Version }}</a></dd>{{ end }}
-          {{- if .Writer }}<dt>user</dt><dd>{{ .Writer }}</dd>{{ end }}
-          {{- if .Agent }}<dt>agent</dt><dd>{{ .Agent }}</dd>{{ end }}
-        </dl>
-        {{- end }}
-        {{- /* Every remaining out-of-band metadata key (importance, etag,
-               content-hash, publisher-custom). */ -}}
-        {{- if .Meta }}
-        <section class="meta-extra">
-          <dl>
-            {{- range .Meta }}
-            <dt>{{ .Key }}</dt><dd>{{ .Value }}</dd>
-            {{- end }}
-          </dl>
-        </section>
-        {{- end }}
-        {{- if .Properties }}
-        <dl class="properties">
-          {{- range .Properties }}
-          <dt>{{ .Key }}</dt><dd>{{ .Value }}</dd>
-          {{- end }}
-        </dl>
-        {{- end }}
-      </details>
-      {{- end }}
-      {{- if .Backlinks }}
-      <div class="backlinks">
-        <p class="backlinks-head">referenced by</p>
-        <ul>
-          {{- range .Backlinks }}
-          <li>{{template "preview-link" .}}</li>
-          {{- end }}
-        </ul>
-      </div>
-      {{- end }}
-      <div class="escape">
-        <code>{{ .MarkURL }}</code>{{if .EscapeCopy}}{{template "copy-mark" .MarkURL}}{{end}}
-        <a href="/w/{{ .WorldPath }}/raw{{ .Path }}">source</a>
-        · <a href="/w/{{ .WorldPath }}/versions{{ .Path }}">editions</a>
-        {{- if .ReaderURL }} · <a href="{{ .ReaderURL }}">reader</a>{{ end }}
-        {{- /* graph/map open the on-demand overlays (islands.js intercepts);
-               hx-boost off so htmx doesn't boost the permalink first. With JS
-               off they navigate to the /g/ and /u permalinks (degrade). */ -}}
-        {{- if .GraphURL }} · <a href="{{ .GraphURL }}" class="graph-open" hx-boost="false" title="Reference graph, {{ .GraphDegree }} linked (g)">graph <kbd>g</kbd> <span class="degree">{{ .GraphDegree }}</span></a>{{ end }}
-        {{- if .MapURL }} · <a href="{{ .MapURL }}" class="map-open" hx-boost="false" title="World map (m)">map <kbd>m</kbd></a>{{ end }}
-        {{- if .EditURL }} · <a href="{{ .EditURL }}" hx-boost="false" class="edit-link">edit</a>{{ end }}
-        {{- if .NewURL }} · <a href="{{ .NewURL }}" hx-boost="false" class="edit-link">new</a>{{ end }}
-        {{- if .AppendURL }} · <a href="{{ .AppendURL }}" hx-boost="false" class="edit-link">append</a>{{ end }}
-      </div>
-</div>{{end}}
-
 {{/* copy-mark: the icon button that puts a mark:// address on the clipboard
      (#94). Born hidden; islands.js wakes it, so JS off shows no dead control.
      The nav ships one in a <template>; islands.js clones it onto headings. */}}
@@ -89,8 +8,8 @@
      both directions. The hover request rides on the host span so the anchor
      stays a plain, hx-boosted link. */}}
 {{define "preview-link"}}<span class="preview-host" hx-get="{{ .PreviewURL }}"
-  hx-trigger="{{ previewTrigger }}" hx-target="find .preview-card" hx-swap="innerHTML"><a href="{{ .URL }}"
-  style="anchor-name:{{ .Anchor }}">{{ .Title }}</a><span class="preview-card" role="tooltip" style="position-anchor:{{ .Anchor }}"></span></span>{{end}}
+  hx-trigger="{{ .Trigger }}" hx-target="find .preview-card" hx-swap="innerHTML"><a href="{{ .URL }}"
+  style="anchor-name:{{ .Anchor }}">{{if .Detail}}<span>{{ .Title }}</span><span class="preview-detail">{{ .Detail }}</span>{{else}}{{ .Title }}{{end}}</a><span class="preview-card" role="tooltip" style="position-anchor:{{ .Anchor }}"></span></span>{{end}}
 
 {{/* preview: the hover card fragment served at /w/:world/preview/<path>. */}}
 {{define "preview"}}<span class="preview-inner">
@@ -106,10 +25,7 @@
     {{ .Content }}
   </article>
   <aside class="doc-margin">
-    <!-- The margin holds exactly: status, tags (lateral nav), a collapsible
-         metadata fold (OKF type/timestamp, provenance, every other cataloged
-         key, properties), backlinks, the protocol escape, and floated
-         sidenotes (ADR 0005 decision 8). An empty margin is correct. -->
+    {{/* The margin shares its document record with Details and Reader. */}}
     {{template "doc-meta" .}}
   </aside>
 </div>{{else}}<div class="doc-pane">

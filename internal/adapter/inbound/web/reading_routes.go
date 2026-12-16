@@ -15,6 +15,7 @@ func readingRoutes(e *echo.Echo, handler *ReadingHandler, mw ...echo.MiddlewareF
 	e.GET("/w/:world/raw/*", handler.RawSource, mw...)
 	e.GET("/w/:world/search", handler.Search, mw...)
 	e.GET("/w/:world/versions/*", handler.History, mw...)
+	e.GET("/w/:world/contributors/*", handler.Contributors, mw...)
 
 	e.GET("/d/*", handler.LegacyDoc, mw...)
 	e.GET("/search", handler.LegacySearch, mw...)

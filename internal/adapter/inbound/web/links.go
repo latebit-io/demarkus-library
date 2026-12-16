@@ -31,30 +31,34 @@ import (
 // broker dependency. Listings (dirs), anchors, and external links are not
 // document edges and are omitted.
 func rewriteLinks(fragment, world, basePath string) (string, []domain.Ref) {
-	var edges []domain.Ref
-	out, err := rewriteFragment(fragment, func(n *html.Node) { rewriteNode(n, world, basePath, &edges) })
-	if err != nil {
-		return fragment, nil
-	}
-	return out, dedupeRefs(edges)
+	out, links := rewriteDocumentLinks(fragment, world, basePath)
+	return out, links.order
 }
 
-// dedupeRefs collapses repeated targets (a document often links the same place
-// more than once) while preserving first-seen order.
-func dedupeRefs(refs []domain.Ref) []domain.Ref {
-	if len(refs) == 0 {
-		return nil
+// Keep the first mention of each document. The graph sorts by path, but
+// the reader should see the author's wording and order in the dock.
+type documentLinks struct {
+	order  []domain.Ref
+	labels map[domain.Ref]string
+}
+
+func rewriteDocumentLinks(fragment, world, basePath string) (string, documentLinks) {
+	var links documentLinks
+	out, err := rewriteFragment(fragment, func(n *html.Node) { links.rewriteNode(n, world, basePath) })
+	if err != nil {
+		return fragment, documentLinks{}
 	}
-	seen := make(map[domain.Ref]struct{}, len(refs))
-	out := refs[:0]
-	for _, r := range refs {
-		if _, ok := seen[r]; ok {
-			continue
-		}
-		seen[r] = struct{}{}
-		out = append(out, r)
+	return out, links
+}
+
+func (links *documentLinks) record(ref domain.Ref, anchor *html.Node) {
+	if links.labels == nil {
+		links.labels = make(map[domain.Ref]string)
 	}
-	return out
+	if _, seen := links.labels[ref]; !seen {
+		links.order = append(links.order, ref)
+		links.labels[ref] = textContent(anchor)
+	}
 }
 
 // catalogPath matches a bare world path (no whitespace, leading slash) — the
@@ -94,20 +98,20 @@ func linkifyNode(n *html.Node, world string) {
 	}
 }
 
-func rewriteNode(n *html.Node, world, basePath string, edges *[]domain.Ref) {
+func (links *documentLinks) rewriteNode(n *html.Node, world, basePath string) {
 	if n.Type == html.ElementNode && n.DataAtom == atom.A {
 		for i, attr := range n.Attr {
 			if attr.Key == "href" {
 				route, ref, isDoc := rewriteHref(attr.Val, world, basePath)
 				n.Attr[i].Val = route
 				if isDoc {
-					*edges = append(*edges, ref)
+					links.record(ref, n)
 				}
 			}
 		}
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		rewriteNode(c, world, basePath, edges)
+		links.rewriteNode(c, world, basePath)
 	}
 }
 
@@ -130,13 +134,18 @@ func rewriteHref(href, world, basePath string) (string, domain.Ref, bool) {
 	return rewritten, target.Ref, !domain.IsListingPath(target.Path)
 }
 
-// docRoute builds the in-app document route for (world, path). The world
-// segment is escaped (host:port worlds carry a colon; names are clean).
+// Routes take decoded document paths. Keep their directory slashes and
+// escape filename characters that would otherwise start a query or fragment.
 func docRoute(world, worldPath string) string {
-	return "/w/" + url.PathEscape(world) + "/d" + worldPath
+	return "/w/" + url.PathEscape(world) + "/d" + (&url.URL{Path: worldPath}).EscapedPath()
+}
+
+// worldMapRoute is the shared permalink behind the nav, cards and map overlay.
+func worldMapRoute(world string) string {
+	return "/w/" + url.PathEscape(world) + "/u"
 }
 
 // graphRoute is a document's reference-graph permalink.
 func graphRoute(world, worldPath string) string {
-	return "/w/" + url.PathEscape(world) + "/g" + worldPath
+	return "/w/" + url.PathEscape(world) + "/g" + (&url.URL{Path: worldPath}).EscapedPath()
 }

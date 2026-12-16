@@ -69,30 +69,38 @@ func (h librarianPanes) staleSourcesURL(history []domain.LibrarianExchange) stri
 // as hidden fields so the POST can rebuild post-ask URLs and the stream can
 // trailize answer links.
 type librarianAskVM struct {
-	TrailRest string   // the /t/* remainder for the current trail
-	Idx       int      // this pane's index on the trail
-	Focus     int      // the reader's URL focus — the pane their attention is on
-	Notice    string   // busy/error line rendered above the form (no-JS PRG)
-	Starters  []string // suggested first questions, until the conversation begins
-	Autofocus bool     // the pane holds the reader's focus: the cursor goes to the ask box
+	TrailRest string         // the /t/* remainder for the current trail
+	Idx       int            // this pane's index on the trail
+	Focus     int            // the reader's URL focus — the pane their attention is on
+	Notice    string         // busy/error line rendered above the form (no-JS PRG)
+	Document  *previewLinkVM // the document in context, if any
+	Starters  []string       // suggested first questions, until the conversation begins
+	Autofocus bool           // the pane holds the reader's focus: the cursor goes to the ask box
 }
 
 // librarianStepVM is one trace line: what the librarian did, and a
 // trail-continuing link to the document it touched (Href "" when none).
 type librarianStepVM struct {
+	Visit domain.LibrarianVisit
+	Key   string
 	Text  string
 	Href  string
 	Label string
 }
 
-// librarianSourceVM is one document an answer was grounded in.
+// The reading path and the list of sources share the same confirmed reads.
+// A citation can name a document that was already open on the trail.
 type librarianSourceVM struct {
-	Title string
-	Href  string
-	Label string
+	previewLinkVM
+	Key   string
+	Cited bool
 }
 
-// librarianSourcesVM is an exchange's sources line: the grounding documents
+func readingKey(ref domain.Ref) string {
+	return domain.WorldKey(ref.World) + ref.Path
+}
+
+// librarianSourcesVM is an exchange's reading list: the grounding documents
 // and, when the answer cites documents not yet open, one link that lays them
 // all out as panes beside the librarian (OpenAll "" otherwise).
 type librarianSourcesVM struct {
@@ -110,7 +118,7 @@ type librarianExchangeVM struct {
 	Answer    template.HTML
 	Steps     []librarianStepVM
 	Sources   librarianSourcesVM
-	Stopped   bool
+	Notice    string
 	StreamURL string
 }
 
@@ -129,8 +137,6 @@ func (h librarianPanes) pane(c *echo.Context, t trail, i int) paneVM {
 	focused := i == t.Focus
 	mode := paneMode(t, i)
 	name := h.identity.name(c.Request().Context())
-	// The head names the librarian; the pane has no title heading of its own,
-	// so the conversation starts right under the head.
 	vm := paneVM{
 		Mode:     mode,
 		Kind:     paneLibrarian,
@@ -151,19 +157,14 @@ func (h librarianPanes) pane(c *echo.Context, t trail, i int) paneVM {
 		// The stream covers the answers rendered here; a later answer
 		// refills the slot as it settles (librarian_stream.go).
 		lp.SourcesURL = h.staleSourcesURL(history)
-		// The ask form rides every EXPANDED librarian pane, focused or not:
-		// reading a cited document focuses the doc pane, and that is exactly
-		// when the follow-up question comes — losing the ask bar there would
-		// force a re-focus round trip. Only the collapsed spine drops it.
+		// Keep the form beside a focused citation so the reader can ask
+		// about that document without moving focus back to this pane.
 		lp.Ask = &librarianAskVM{
 			TrailRest: trailRest(t),
 			Idx:       i,
 			Focus:     t.Focus,
 			Notice:    c.QueryParam("notice"),
 			Autofocus: focused,
-		}
-		if len(lp.Exchanges) == 0 {
-			lp.Ask.Starters = h.starters(t, t.Focus)
 		}
 	}
 	vm.Librarian = &lp
@@ -172,7 +173,7 @@ func (h librarianPanes) pane(c *echo.Context, t trail, i int) paneVM {
 
 // exchangeVM renders one finished exchange for pane i of trail t.
 func (h librarianPanes) exchangeVM(ex domain.LibrarianExchange, t trail, i int) librarianExchangeVM {
-	vm := librarianExchangeVM{Question: ex.Question, Stopped: ex.Stopped}
+	vm := librarianExchangeVM{Question: ex.Question, Notice: answerNotice(ex.Answer != "", ex.Stopped)}
 	var cited []domain.Ref
 	if ex.Answer != "" {
 		vm.Answer, cited = h.renderAnswer(ex.Answer, t, i)
@@ -188,14 +189,33 @@ func (h librarianPanes) exchangeVM(ex domain.LibrarianExchange, t trail, i int) 
 	return vm
 }
 
-// sourcesVM builds the sources line from pane i, with the open-all link when
+// A collapsed trace must not leave a question looking unanswered.
+func answerNotice(answered, stopped bool) string {
+	switch {
+	case stopped && !answered:
+		return "You stopped before an answer was ready."
+	case stopped:
+		return "You stopped this answer."
+	case !answered:
+		return "No answer came back. Try asking again."
+	default:
+		return ""
+	}
+}
+
+// sourcesVM builds the source list from pane i, with the open-all link when
 // the answer cites documents not yet on the path up to the librarian. The new
 // panes run from the laid-out trail's focus on, so their count falls out of it.
 func sourcesVM(sources []librarianSourceVM, cited []domain.Ref, t trail, i int) librarianSourcesVM {
 	vm := librarianSourcesVM{Items: sources}
 	targets := make([]paneAddr, 0, len(cited))
+	seen := make(map[string]bool, len(cited))
 	for _, ref := range cited {
+		seen[readingKey(ref)] = true
 		targets = append(targets, paneAddr{Kind: paneDoc, World: ref.World, Value: ref.Path})
+	}
+	for j := range sources {
+		sources[j].Cited = seen[sources[j].Key]
 	}
 	if next := trailLayout(t, i, targets); len(next.Panes) > 0 {
 		vm.OpenAll, vm.Opened = trailURL(next), len(next.Panes)-next.Focus
@@ -206,7 +226,7 @@ func sourcesVM(sources []librarianSourceVM, cited []domain.Ref, t trail, i int) 
 // stepVM links a trace step's document so the reader can follow the
 // librarian's path from pane i.
 func stepVM(step domain.LibrarianStep, t trail, i int) librarianStepVM {
-	vm := librarianStepVM{Text: step.Text}
+	vm := librarianStepVM{Text: step.Text, Visit: step.Visit, Key: readingKey(step.Ref)}
 	if step.Ref.Path != "" {
 		vm.Href, vm.Label = trailDocLink(step.Ref, t, i), step.Ref.World+step.Ref.Path
 	}
@@ -215,13 +235,38 @@ func stepVM(step domain.LibrarianStep, t trail, i int) librarianStepVM {
 
 // sourceVM links one grounding document from pane i.
 func sourceVM(src domain.LibrarianSource, t trail, i int) librarianSourceVM {
-	return librarianSourceVM{Title: src.Title, Href: trailDocLink(src.Ref, t, i), Label: src.World + src.Path}
+	link := previewLink(src.Ref, src.Title, trailDocLink(src.Ref, t, i))
+	link.Detail = src.World + src.Path
+	// The sources can replace a starter under a stationary pointer.
+	// Wait for actual movement before covering the answer with a preview.
+	link.Trigger = "pointermove" + previewTiming
+	return librarianSourceVM{previewLinkVM: link, Key: readingKey(src.Ref)}
+}
+
+// A cited document can be focused to the right of the conversation. Wait
+// for both panes to render, then use the same selection as the ask POST.
+func (h librarianPanes) setContext(panes []paneVM, t trail) {
+	for i := range panes {
+		lp := panes[i].Librarian
+		if lp == nil || lp.Ask == nil {
+			continue
+		}
+		if at := contextDoc(t, t.Focus); at >= 0 && !panes[at].Gone {
+			addr, doc := t.Panes[at], panes[at]
+			ref := domain.Ref{World: addr.World, Path: addr.Value}
+			link := previewLink(ref, doc.Title, doc.FocusURL)
+			lp.Ask.Document = &link
+		}
+		if len(lp.Exchanges) == 0 {
+			lp.Ask.Starters = h.starters(lp.Ask.Document != nil)
+		}
+	}
 }
 
 // starters suggests first questions: about the document in view when there
 // is one, about the collection otherwise.
-func (h librarianPanes) starters(t trail, focus int) []string {
-	if contextDoc(t, focus) >= 0 {
+func (h librarianPanes) starters(withDocument bool) []string {
+	if withDocument {
 		return []string{
 			"Summarize this document",
 			"What links here, and what does it link to?",

@@ -7,8 +7,8 @@
 //
 // Rendering is SSR-first, htmx-hard (ADR 0003): every response is server-rendered
 // HTML. A boosted navigation gets the full "page"; a targeted htmx swap gets the
-// "content" fragment. One handler, one template — no duplicate render path — and
-// everything degrades without JS.
+// "content" fragment. The room uses JavaScript for interactions like the
+// on-demand edition timeline.
 //
 // URL scheme: a document's address is (world, path) — /w/<world>/d/<path>,
 // /w/<world>/tags/<tag>, /w/<world>/raw/<path>, /w/<world>/versions/<path>.
@@ -28,7 +28,9 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v5"
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
@@ -39,6 +41,7 @@ import (
 // and the librarian belong to the handlers that own those surfaces.
 type readingPorts interface {
 	port.Reader
+	port.ContributorReader
 	port.GraphService
 }
 
@@ -66,22 +69,41 @@ type tagLink struct {
 // Both permalinks and panes render the same metadata fold. Keep its fields
 // together so a new template access cannot fail on only one reading path.
 type catalogRecord struct {
-	Type       string
-	Tags       []tagLink
-	Properties []domain.Property
-	Modified   string
-	Version    string
-	Agent      string
-	Writer     string // Document author, independent of the signed-in user.
-	Meta       []domain.Property
-	MetaOpen   bool // Only the dedicated metadata overlay starts expanded.
+	Type            string
+	Tags            []tagLink
+	Properties      []domain.Property
+	Modified        string
+	Version         string
+	Agent           string
+	Writer          string // Document author, independent of the signed-in user.
+	Meta            []domain.Property
+	ShowTitle       bool // The margin already has the article title alongside it.
+	Date            string
+	HistoryURL      string
+	ContributorsURL string
 }
 
 func recordFor(world string, doc domain.Document) catalogRecord {
+	path := domain.DocumentPath(doc.Path)
+	date := doc.Modified
+	if stamp, err := time.Parse(time.RFC3339, doc.Modified); err == nil {
+		date = stamp.Format("2 Jan 2006")
+	}
+	through := doc.Version
+	if path != doc.Path {
+		through = strings.TrimPrefix(doc.Path, path+"/v")
+	}
+	path = (&url.URL{Path: path}).EscapedPath()
+	contributors := "/w/" + url.PathEscape(world) + "/contributors" + path
+	if version, err := strconv.Atoi(through); err == nil && version > 0 {
+		contributors += "?through=" + strconv.Itoa(version)
+	}
 	return catalogRecord{
 		Type: doc.Type, Tags: tagLinks(world, doc.Tags), Properties: doc.Properties,
 		Modified: doc.Modified, Version: doc.Version, Agent: doc.Agent,
-		Writer: doc.User, Meta: doc.Meta,
+		Writer: doc.User, Meta: doc.Meta, Date: date,
+		HistoryURL:      "/w/" + url.PathEscape(world) + "/versions" + path,
+		ContributorsURL: contributors,
 	}
 }
 
@@ -101,32 +123,16 @@ type page struct {
 	IsDoc  bool
 	Status string // trust badge: draft | wip | accepted | archived | open vocabulary
 	catalogRecord
-	MarkURL     string       // canonical protocol address — the escape hatch (decision 12)
-	EscapeCopy  bool         // the permalink has no pane head, so the escape row carries the copy button
-	ReaderURL   string       // unused on the single-doc permalink (reader mode is a trail lens); kept so doc-meta renders for both VMs
-	GraphURL    string       // margin affordance: open this doc's graph neighborhood (empty ⇒ no references)
-	GraphDegree int          // reference edges the graph affordance advertises
-	MapURL      string       // margin affordance: open this world's map (zoom level 2)
-	EditURL     string       // margin affordance: edit this doc (Phase 3); only when authed
-	NewURL      string       // margin affordance: create a doc in this folder (Phase 3); only when authed
-	AppendURL   string       // margin affordance: append to this doc (Phase 3); only when authed
-	Backlinks   []backlinkVM // "referenced by" — the observed-links map (R3)
-}
-
-// backlinkVM is one entry in the margin's "referenced by" block (R3): a
-// document observed linking here. URL navigates to it (a trail URL on the
-// canvas, a /w/ permalink on the single-doc view); PreviewURL feeds the same
-// hover card the outbound body links use (ADR 0005 §margin — one component,
-// both directions).
-type backlinkVM struct {
-	Title      string
-	URL        string
-	PreviewURL string
-	// Anchor is the unique CSS anchor name pairing this link with its hover
-	// card. template.CSS, not string: html/template's CSS filter rejects a
-	// custom-ident value (`--pv-1` → ZgotmplZ) unless the VM vouches for it —
-	// safe here because previewAnchorName mints it from a counter, no input.
-	Anchor template.CSS
+	MarkURL     string          // canonical protocol address — the escape hatch (decision 12)
+	EscapeCopy  bool            // the permalink has no pane head, so the escape row carries the copy button
+	ReaderURL   string          // unused on the single-doc permalink (reader mode is a trail lens); kept so doc-meta renders for both VMs
+	GraphURL    string          // margin affordance: open this doc's graph neighborhood (empty ⇒ no references)
+	GraphDegree int             // reference edges the graph affordance advertises
+	MapURL      string          // margin affordance: open this world's map (zoom level 2)
+	EditURL     string          // margin affordance: edit this doc (Phase 3); only when authed
+	NewURL      string          // margin affordance: create a doc in this folder (Phase 3); only when authed
+	AppendURL   string          // margin affordance: append to this doc (Phase 3); only when authed
+	Backlinks   []previewLinkVM // "referenced by" — the observed-links map (R3)
 }
 
 // viewOpts carries per-view presentation choices into present.
@@ -227,7 +233,7 @@ func (h *ReadingHandler) RawSource(c *echo.Context) error {
 // History renders the edition history of a document. /w/<world>/versions/<path>.
 func (h *ReadingHandler) History(c *echo.Context) error {
 	world := c.Param("world")
-	p := "/" + c.Param("*")
+	p := domain.DocumentPath("/" + c.Param("*"))
 	doc, err := h.reading.History(c.Request().Context(), world, p)
 	return h.present(c, doc, err, viewOpts{world: world, path: p})
 }
@@ -302,7 +308,7 @@ func (h *ReadingHandler) present(c *echo.Context, doc domain.Document, err error
 			vm.GraphDegree = degree
 			vm.GraphURL = graphRoute(opts.world, doc.Path)
 		}
-		vm.MapURL = "/w/" + vm.WorldPath + "/u"
+		vm.MapURL = worldMapRoute(opts.world)
 		// Edit affordance only behind the turnstile (writes need an identity);
 		// in tokenless QUIC mode it stays hidden — writes are unsupported there.
 		if vm.Authenticated {

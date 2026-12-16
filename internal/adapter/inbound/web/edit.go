@@ -471,7 +471,7 @@ func editCancelURL(vm *editVM) string {
 		return trailURL(trailFocused(t, idx))
 	}
 	if vm.Create {
-		return "/w/" + vm.WorldPath + "/u"
+		return worldMapRoute(vm.World)
 	}
 	return docRoute(vm.World, vm.Path)
 }

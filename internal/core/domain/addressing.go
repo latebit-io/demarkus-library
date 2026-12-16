@@ -48,6 +48,14 @@ func IsVersionPath(docPath string) bool {
 	return strings.HasSuffix(parent, ".md")
 }
 
+// DocumentPath is the shared history address for a document and its editions.
+func DocumentPath(p string) string {
+	if IsVersionPath(p) {
+		return p[:strings.LastIndexByte(p, '/')]
+	}
+	return p
+}
+
 // LinkTarget is where one document link points inside the universe. Fragment
 // is the in-document anchor, if any.
 type LinkTarget struct {

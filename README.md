@@ -11,10 +11,37 @@ Plans and ADRs live in the soul world (source of truth:
 ## The reading room
 
 - **Trail canvas** (`/t/*`) — a fixed-viewport canvas of reading columns, root →
-  focus; each pane scrolls internally and the margin (trust signals, backlinks,
-  properties) is summoned per-pane via the `?meta=` lens. A trail URL serializes
-  the whole reading context and is the shareable object humans and agents
-  exchange — format spec in [docs/trail-format.md](docs/trail-format.md).
+  focus. Each pane scrolls independently. **Details** opens the record for a
+  document, including trust signals, backlinks and properties (`?meta=`).
+  Share the [trail URL](docs/trail-format.md) to reopen the same set of pages.
+- **Navigation** — select a title in **Trail** to revisit a page and keep the
+  later pages in reach. Long trails open as a numbered list. Fold the trail
+  for more reading space. The library menu holds appearance and account
+  controls, plus the main navigation on small screens.
+- **From here →** suggests up to two pages beside the trail when space allows.
+  Hover or focus a link to preview it. **Related** opens the full selection
+  when more choices are available. Following a suggestion starts a new branch
+  from the focused page.
+- **Reader** — press `r` to focus on one document. **Contents** jumps to a
+  section, **Aa** adjusts the text size, line width and appearance, and
+  **Document details** opens the catalog record. In a wide window, choose
+  **Aa → Two pages** to read across a spread. Turn pages with the arrow
+  keys, a trackpad, or **Previous** and **Next** at the foot of the page.
+  Links keep Reader open. **Back to trail**, `r` or `Esc` returns to the
+  passage you reached. If a menu is open, `Esc` closes it first.
+- **Details → Contributors** groups saved editions by person and writing
+  agent. Expand a name to see who used which agent, or choose **Timeline**
+  to follow edits in either direction. Select an edition to read it.
+  The library checks retained editions on demand, up to the one on screen.
+  It shows the full `user` value (including email) and `agent` when the world
+  supplies them. Missing credits and unreadable editions are shown separately.
+- **Activity** — select **Activity** in the top navigation or press `v` to
+  open it beside the current pane. With WATCH enabled, the timeline shows the latest
+  change per document, up to twelve documents, grouped by UTC day. Filter
+  by change type, search the list, or click a person or agent to follow
+  their edits. Hover or focus a title to preview the document. The title
+  opens the current copy and the edition number opens that revision.
+  **Here lately** lists recent visitors when the broker supplies them.
 - **Documents** (`/w/:world/d/*`) — goldmark-rendered, bluemonday-sanitized
   markdown with syntax highlighting (chroma), alert callouts, emoji, and
   lazy-loaded mermaid + KaTeX islands. Tag pages, full-text search, edition
@@ -22,26 +49,39 @@ Plans and ADRs live in the soul world (source of truth:
 - **Hover preview cards** — in-app document links load a tiny server fragment on
   `mouseenter` (htmx + CSS anchor positioning, no custom JS) showing title,
   status, and opening line, served from the rendered-document cache.
-- **The floor** (`/u`) — the universe view: a card per world with its
-  constellation, counts, sections, and featured documents, and a map over the
-  hub's published topology (falls back to `mark_worlds` + observed links); per-world map at
-  `/w/:world/u` and a link-graph canvas at `/w/:world/g/*`.
+- **Universe** (`/t/u`) — select a world's name to browse its directory
+  or its constellation to open the full-screen world map. **Explore** opens
+  sections, linked worlds and a reading list inside the card. Filter by
+  title, path or status and preview a document before opening it alongside.
+  The list uses up to 200 catalog entries per world. A `+` marks a lower
+  bound. **Browse all** opens the complete directory.
+- **Maps** — the universe map uses the hub's published topology and falls
+  back to `mark_worlds` and observed links. World maps (`/w/:world/u`) and
+  document graphs (`/w/:world/g/*`) also have standalone links.
 - **Cataloging desk** — create (`/w/:world/new`), edit (`/w/:world/edit/*`),
   and append (`/w/:world/append/*`) with a side-by-side live preview rendered
   by the same pipeline the reader uses. Writes are version-guarded: a stale
   save comes back as a merge candidate to review, never a silent overwrite.
   Agent-facing style rules in
   [docs/authoring-contract.md](docs/authoring-contract.md).
-- **AI librarian** (`/a`, hotkey `a`, or "ask" on any document) — a
-  nib-backed agent over the core's read-only ports, answering as an
-  SSE-streamed pane on the canvas. It searches the catalog (tags, titles, and
-  section text where the world supports it), reads documents and their
-  editions, and traces links; each answer shows its linked steps and sources.
-  Readers can stop an answer or start over; each gets
-  `DEMARKUS_LIBRARIAN_ASKS_PER_HOUR` questions an hour. The hub world can name
-  it and give it house instructions (docs/theming.md). Feature-dark unless an
-  LLM provider is configured (nib `llm.json`, `LLM_API_KEY`/`LLM_BASE_URL`/
-  `LLM_MODEL`, or the nib key store); without one the pane reads "not on duty".
+- **AI librarian** (`/a`, shortcut `a`, or **Ask** on a document) streams
+  answers beside your reading. The question box shows which document is
+  in context. **Reading path** shows the search as it happens. Open it
+  full screen during the search or from a previous answer. Calls made
+  together share a column. A solid line means the earlier result included
+  that document's address. Dashes show the order of the search. When the
+  answer settles, select a document to open it. A ring marks citations.
+  **Sources** lists every document consulted, with a preview
+  on hover or keyboard focus. **Open cited documents** adds the citations
+  in reading order, skipping documents already on the path to the librarian.
+  A draft follows you when you open a citation beside the conversation.
+  You can review the steps, stop an answer, reuse a question or start over.
+  The nib agent uses read-only catalog, document, edition and link tools.
+  `DEMARKUS_LIBRARIAN_ASKS_PER_HOUR` sets the hourly limit per reader.
+  The hub can [name the librarian and set house instructions](docs/theming.md).
+  Configure an API-key profile through nib's `llm.json` and key store or set
+  `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL`. Without a provider the
+  librarian is off duty.
 - **Federation** — `mark://` links to demarkus hosts outside the home
   world/knowledge system resolve as direct, anonymous, tokenless QUIC reads
   (default on; `DEMARKUS_FEDERATION=false` pins readers to home).
@@ -84,17 +124,17 @@ are identical in both modes.
   PKCE as a registered confidential web client, tokens sealed in an HttpOnly
   session cookie, CSRF on every state-changing request).
 
-### Front-end philosophy (ADR 0003)
+### Front-end philosophy
 
-SSR-first, **htmx-hard, no JSON**. The server renders all HTML; htmx is the only
-interaction layer (returning server-rendered fragments); there is no JSON API
-and no client-side state. All assets are vendored and served from the binary —
-no CDN: htmx + its SSE extension, and the two rendering islands (mermaid,
-KaTeX), which lazy-load only when a page contains something to render and
-degrade to readable source without JS. A third, smaller concession copies a
-document's `mark://` address (and a heading's `#anchor`) to the clipboard, a
-thing no server can do; without JS the address is plain selectable text. Each
-island is recorded as a concession in ADR 0003.
+Design for reading first. Go renders the pages and fragments, htmx handles
+navigation and forms, and the URL describes the shared trail. The browser
+keeps scroll positions and the folded trail in the current tab. Reader
+remembers text size, line width and page layout across visits in this browser.
+
+The supported reading experience uses JavaScript. Use it for interactions
+that benefit from knowing the reader's screen, focus or place on the page.
+Keep ordinary links and forms where they work well. The room serves its
+assets locally and loads Mermaid and KaTeX only when a document needs them.
 
 ## Run
 

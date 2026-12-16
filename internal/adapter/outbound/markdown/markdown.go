@@ -180,34 +180,39 @@ func newRenderer(extra ...goldmark.Extender) *Renderer {
 	}
 }
 
-// Render renders markdown then sanitizes the result. Sanitize always runs after
-// render — never trust the HTML goldmark emits from untrusted source.
-//
-// A leading YAML frontmatter fence is split off first (splitFrontmatter) and
-// parsed into display properties rather than rendered as garbled text — the
-// margin shows it friendly (ADR 0005 decision 7) while demarkus's
-// out-of-band metadata stays the authoritative catalog channel.
+// Render prepares a reading-room document. The pane displays the title
+// and frontmatter separately, so both come out of the body.
 func (r *Renderer) Render(markdown string) (domain.Rendered, error) {
 	fence, body := splitFrontmatter(markdown)
 	src := []byte(body)
-
-	// Parse then render (rather than Convert) so a leading H1 can be lifted out
-	// before rendering: the reading-room pane renders the document title itself,
-	// so a body that opens with "# Title" would otherwise show two headers.
 	doc := r.md.Parser().Parse(text.NewReader(src))
 	assignHeadingIDs(doc, body)
 	lifted := stripLeadingH1(doc, src)
-
-	var buf bytes.Buffer
-	if err := r.md.Renderer().Render(&buf, src, doc); err != nil {
+	html, err := r.renderHTML(src, doc)
+	if err != nil {
 		return domain.Rendered{}, err
 	}
 	return domain.Rendered{
-		HTML:        r.policy.Sanitize(buf.String()),
+		HTML:        html,
 		Properties:  parseFrontmatter(fence),
 		Title:       lifted.Text,
 		TitleAnchor: lifted.Anchor,
 	}, nil
+}
+
+// RenderFragment preserves the whole excerpt the librarian returned,
+// including links inside a leading heading.
+func (r *Renderer) RenderFragment(markdown string) (string, error) {
+	src := []byte(markdown)
+	return r.renderHTML(src, r.md.Parser().Parse(text.NewReader(src)))
+}
+
+func (r *Renderer) renderHTML(src []byte, doc ast.Node) (string, error) {
+	var buf bytes.Buffer
+	if err := r.md.Renderer().Render(&buf, src, doc); err != nil {
+		return "", err
+	}
+	return r.policy.Sanitize(buf.String()), nil
 }
 
 // assignHeadingIDs gives each heading the anchor the protocol derives for it

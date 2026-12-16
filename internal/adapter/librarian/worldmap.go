@@ -62,7 +62,7 @@ func (t *mapTool) step(args string) domain.LibrarianStep {
 	if err != nil {
 		return domain.LibrarianStep{}
 	}
-	return domain.LibrarianStep{Text: "mapped world " + world}
+	return domain.LibrarianStep{Text: "mapped world " + world, Visit: domain.LibrarianVisit{Subject: world}}
 }
 
 func (t *mapTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.ToolResult {
@@ -86,6 +86,7 @@ func (t *mapTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.ToolR
 	}
 
 	var b strings.Builder
+	var refs []domain.Ref
 	count, atLeast := wm.DocCount(mapped)
 	plus := ""
 	if atLeast {
@@ -103,7 +104,7 @@ func (t *mapTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.ToolR
 		}
 		fmt.Fprintf(&b, "%s (%d):\n", name, len(cl.Docs))
 		shown := cl.Docs[:min(len(cl.Docs), mapClusterDocs)]
-		writeFloorDocs(&b, shown)
+		refs = writeFloorDocs(&b, world, shown, refs)
 		if rest := len(cl.Docs) - len(shown); rest > 0 {
 			fmt.Fprintf(&b, "  +%d more under %s\n", rest, cl.ListPath)
 		}
@@ -111,11 +112,13 @@ func (t *mapTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.ToolR
 	if len(wm.Edges) > 0 {
 		b.WriteString("links among the mapped documents:\n")
 		for _, e := range wm.Edges[:min(len(wm.Edges), mapMaxEdges)] {
+			refs = append(refs, domain.Ref{World: world, Path: e.From.Path}, domain.Ref{World: world, Path: e.To.Path})
 			fmt.Fprintf(&b, "  %s -> %s\n", e.From.Path, e.To.Path)
 		}
 		if rest := len(wm.Edges) - mapMaxEdges; rest > 0 {
 			fmt.Fprintf(&b, "  +%d more links\n", rest)
 		}
 	}
+	returned(ctx, call.ID, refs)
 	return nibagent.ToolResult{Content: b.String()}
 }

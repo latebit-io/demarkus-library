@@ -88,21 +88,40 @@ func refTitle(r domain.Ref) string {
 	return strings.TrimSuffix(name, ".md")
 }
 
+// The margin and the dock share a delayed preview. The anchor pairs the
+// tooltip with this occurrence even if the same page is linked elsewhere.
+type previewLinkVM struct {
+	Title      string
+	Detail     string // optional second line or column, e.g. a source's address
+	URL        string
+	PreviewURL string
+	Trigger    string
+	Anchor     template.CSS
+}
+
+func previewLink(r domain.Ref, title, target string) previewLinkVM {
+	if strings.TrimSpace(title) == "" {
+		title = refTitle(r)
+	}
+	return previewLinkVM{
+		Title:      title,
+		URL:        target,
+		PreviewURL: previewURL(r),
+		Trigger:    previewTrigger,
+		Anchor:     template.CSS(previewAnchorName()), //nolint:gosec // counter-minted ident, no input reaches it
+	}
+}
+
 // backlinkLinks builds the margin's "referenced by" entries. urlFor turns each
 // observed source into its navigation target — a trail URL on the canvas, a
 // /w/ permalink on the single-doc view.
-func backlinkLinks(refs []domain.Ref, urlFor func(domain.Ref) string) []backlinkVM {
+func backlinkLinks(refs []domain.Ref, urlFor func(domain.Ref) string) []previewLinkVM {
 	if len(refs) == 0 {
 		return nil
 	}
-	out := make([]backlinkVM, 0, len(refs))
+	out := make([]previewLinkVM, 0, len(refs))
 	for _, r := range refs {
-		out = append(out, backlinkVM{
-			Title:      refTitle(r),
-			URL:        urlFor(r),
-			PreviewURL: previewURL(r),
-			Anchor:     template.CSS(previewAnchorName()), //nolint:gosec // counter-minted ident, no input reaches it
-		})
+		out = append(out, previewLink(r, refTitle(r), urlFor(r)))
 	}
 	return out
 }
@@ -136,8 +155,9 @@ func previewizeNode(n *html.Node) {
 	wrapWithPreview(n, previewURL(domain.Ref{World: addr.World, Path: addr.Value}))
 }
 
-// previewTrigger loads a card on hover or keyboard focus, once per link.
-const previewTrigger = "mouseenter delay:300ms once, focusin delay:300ms once"
+// Source rows and inline links share the preview delay and keyboard gesture.
+const previewTiming = " delay:300ms once, focusin delay:300ms once"
+const previewTrigger = "mouseenter" + previewTiming
 
 // wrapWithPreview puts anchor under a request-carrying preview-host with an
 // empty card. The pair shares a unique CSS anchor name so the card can pin to
@@ -244,5 +264,22 @@ func trimSnippet(s string) string {
 	if len(runes) <= previewSnippetLen {
 		return s
 	}
-	return strings.TrimRight(string(runes[:previewSnippetLen-1]), " ") + "…"
+	// Prefer a complete sentence near the end of the card, then a whole
+	// word. An unbroken path still needs a hard limit.
+	end := 0
+	for i := previewSnippetLen - 1; i >= previewSnippetLen*2/3; i-- {
+		if runes[i] != ' ' {
+			continue
+		}
+		if strings.ContainsRune(".?!", runes[i-1]) {
+			return string(runes[:i])
+		}
+		if end == 0 {
+			end = i
+		}
+	}
+	if end == 0 {
+		end = previewSnippetLen - 1
+	}
+	return strings.TrimRight(string(runes[:end]), " ,;:") + "…"
 }

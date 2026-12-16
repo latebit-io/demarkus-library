@@ -171,7 +171,11 @@ func TestLibrarianStream_LibrarianPathMapsEvents(t *testing.T) {
 		// Settling: steps collapse, sources appear (escaped), the live
 		// controls go, done closes the stream.
 		`data: <hx-partial hx-target="find .ask-steps" hx-swap="outerHTML"><details class="ask-steps"><summary>1 step</summary>`,
-		`data: <hx-partial hx-target="find .ask-sources" hx-swap="outerHTML"><p class="ask-sources"><span class="ask-sources-label">sources</span> <a class="ask-source" href="/t/a/~/w.io/d/ops/deploy.md" title="w.io/ops/deploy.md">Deploy &lt;runbook&gt;</a></p></hx-partial>`,
+		`data: <hx-partial hx-target="find .ask-sources" hx-swap="outerHTML"><section class="ask-sources" aria-label="Sources">`,
+		`<li class="ask-source"><span class="preview-host" hx-get="/w/w.io/preview/ops/deploy.md"`,
+		`hx-trigger="pointermove delay:300ms once, focusin delay:300ms once"`,
+		`<a href="/t/a/~/w.io/d/ops/deploy.md"`,
+		`<span>Deploy &lt;runbook&gt;</span><span class="preview-detail">w.io/ops/deploy.md</span></a>`,
 		`data: <hx-partial hx-target="find .ask-live" hx-swap="outerHTML"></hx-partial>` + "\n\n",
 		"event: done",
 	} {
@@ -254,7 +258,7 @@ func TestLibrarianStream_ReconnectAttaches(t *testing.T) {
 		`<hx-partial hx-target="find .ask-trace" hx-swap="beforeend"><li>opened ` + link + "</li></hx-partial>",
 		`<hx-partial hx-target="find .ask-answer" hx-swap="innerHTML"><p>It lives in ops.</p></hx-partial>`,
 		`<summary>1 step</summary>`,
-		`Deploy &lt;runbook&gt;</a></p></hx-partial>`,
+		`<span>Deploy &lt;runbook&gt;</span><span class="preview-detail">w.io/ops/deploy.md</span></a>`,
 		"event: done",
 	} {
 		if !strings.Contains(replay, want) {
@@ -484,5 +488,40 @@ func TestLibrarianStream_StopsOnClientDisconnect(t *testing.T) {
 	}
 	if body := rec.Body.String(); strings.Contains(body, "event: done") {
 		t.Errorf("disconnected stream still ran to completion:\n%s", body)
+	}
+}
+
+// The trace folds away when an exchange settles. A refusal, a stop or
+// a failed run must leave a readable outcome outside the folded steps.
+func TestLibrarianStream_VisibleOutcomes(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		lib    *fakeLibrarian
+		notice string
+	}{
+		{"busy", &fakeLibrarian{askErr: domain.ErrLibrarianBusy}, "still answering"},
+		{"stopped", &fakeLibrarian{events: []domain.LibrarianEvent{
+			{Kind: domain.LibrarianDone, Stopped: true},
+		}}, "stopped before an answer"},
+		{"partial", &fakeLibrarian{events: []domain.LibrarianEvent{
+			{Kind: domain.LibrarianToken, Text: "The book"},
+			{Kind: domain.LibrarianDone, Stopped: true},
+		}}, "stopped this answer"},
+		{"failure", &fakeLibrarian{events: []domain.LibrarianEvent{
+			{Kind: domain.LibrarianError, Text: "internal detail"},
+		}}, "answer was interrupted"},
+		{"empty", &fakeLibrarian{}, "No answer came back"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			app := librarianApp(t, tc.lib)
+			body := get(app, askToken(t, app, "hi")).Body.String()
+			_, settled, ok := strings.Cut(body, `hx-target="find .ask-live" hx-swap="outerHTML"><p class="ask-notice" role="status">`)
+			if !ok || !strings.Contains(settled, tc.notice) || !strings.Contains(settled, "event: done") {
+				t.Errorf("missing visible %q on settlement:\n%s", tc.notice, body)
+			}
+		})
 	}
 }

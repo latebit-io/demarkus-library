@@ -31,8 +31,11 @@ type ReadingService struct {
 	hub       string              // topology-source world (DEMARKUS_HUB); "" disables hub enrichment
 	hubs      ttlCache[hubGraph]  // one hub read per reader per hubTTL, shared by every consumer
 	watchers  documentWatchers    // live streams waiting on a document or the pulse (changes.go)
-	pulse     pulseLog            // the floor's recent writes (pulse.go)
+	pulse     pulseLog            // the recent activity feed (pulse.go)
 	fence     docFence            // keeps a hint's stale edition out of cache (changes.go)
+
+	credits     ttlCache[domain.EditionCredit]
+	creditReads chan struct{} // limit historical fetches across all readers
 	// graphParser decodes the hub's published /graph.md; nil (like hub "")
 	// leaves the floor on its mark_worlds + observed-links baseline.
 	graphParser port.GraphExportParser
@@ -56,6 +59,9 @@ func NewReadingService(world port.WorldGateway, renderer port.Renderer, cache po
 		names:     ttlCache[nameIndex]{retain: floorTTL},
 		hosts:     ttlCache[hostIndex]{retain: hubTTL},
 		hubs:      ttlCache[hubGraph]{retain: hubTTL},
+
+		credits:     ttlCache[domain.EditionCredit]{retain: creditTTL},
+		creditReads: make(chan struct{}, 2*creditBatch),
 	}
 }
 

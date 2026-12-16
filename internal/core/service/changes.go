@@ -75,8 +75,7 @@ func staleAfter(key port.CacheKey, change domain.Change, world string) bool {
 	if change.Resync || key.Kind != kindDoc {
 		return true
 	}
-	return shows(key.Name, change.Path) ||
-		(domain.IsVersionPath(key.Name) && key.Name[:strings.LastIndex(key.Name, "/")] == change.Path)
+	return shows(key.Name, change.Path) || domain.DocumentPath(key.Name) == change.Path
 }
 
 // shows reports whether a write to changed shows at name: the document

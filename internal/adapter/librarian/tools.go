@@ -109,12 +109,13 @@ func (t *worldsTool) step(string) domain.LibrarianStep {
 	return domain.LibrarianStep{Text: "surveyed the worlds"}
 }
 
-func (t *worldsTool) Execute(ctx context.Context, _ llm.ToolCall) nibagent.ToolResult {
+func (t *worldsTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.ToolResult {
 	floor, err := t.maps.Floor(ctx)
 	if err != nil {
 		return errResult(err)
 	}
 	var b strings.Builder
+	var refs []domain.Ref
 	for _, w := range floor.Worlds {
 		switch {
 		case w.Portal:
@@ -125,24 +126,27 @@ func (t *worldsTool) Execute(ctx context.Context, _ llm.ToolCall) nibagent.ToolR
 			continue
 		}
 		fmt.Fprintf(&b, "world %s\n", w.World.Name)
-		writeFloorDocs(&b, w.Docs)
+		refs = writeFloorDocs(&b, w.World.Name, w.Docs, refs)
 	}
 	if b.Len() == 0 {
 		return nibagent.ToolResult{Content: "No worlds reachable."}
 	}
+	returned(ctx, call.ID, refs)
 	return nibagent.ToolResult{Content: b.String()}
 }
 
 // writeFloorDocs lists catalog documents for the model, indented one per
 // line: path, title, status.
-func writeFloorDocs(b *strings.Builder, docs []domain.FloorDoc) {
+func writeFloorDocs(b *strings.Builder, world string, docs []domain.FloorDoc, refs []domain.Ref) []domain.Ref {
 	for _, d := range docs {
+		refs = append(refs, domain.Ref{World: world, Path: d.Path})
 		fmt.Fprintf(b, "  %s — %s", d.Path, d.Title)
 		if d.Status != "" {
 			fmt.Fprintf(b, " [%s]", d.Status)
 		}
 		b.WriteByte('\n')
 	}
+	return refs
 }
 
 // findTool locates documents by title/path substring over the catalog's
@@ -166,7 +170,7 @@ func (t *findTool) step(args string) domain.LibrarianStep {
 	if decodeArgs(args, &in) != nil || in.Query == "" {
 		return domain.LibrarianStep{}
 	}
-	return domain.LibrarianStep{Text: fmt.Sprintf("searched names for %q%s", in.Query, inWorld(in.World))}
+	return domain.LibrarianStep{Text: fmt.Sprintf("searched names for %q%s", in.Query, inWorld(in.World)), Visit: domain.LibrarianVisit{Subject: in.Query}}
 }
 
 // inWorld phrases an optional world scope for a trace line.
@@ -192,23 +196,23 @@ func (t *findTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Tool
 	}
 	q := strings.ToLower(in.Query)
 	var b strings.Builder
-	matches := 0
+	var refs []domain.Ref
 	for _, e := range entries {
 		if !strings.Contains(strings.ToLower(e.Title), q) && !strings.Contains(strings.ToLower(e.Path), q) {
 			continue
 		}
-		matches++
-		if matches > maxFindRows {
+		if len(refs) == maxFindRows {
 			fmt.Fprintf(&b, "… more matches — narrow the query\n")
 			break
 		}
+		refs = append(refs, domain.Ref{World: e.World, Path: e.Path})
 		fmt.Fprintf(&b, "mark://%s%s — %s", e.World, e.Path, e.Title)
 		if e.Status != "" {
 			fmt.Fprintf(&b, " [%s]", e.Status)
 		}
 		b.WriteByte('\n')
 	}
-	if matches == 0 {
+	if len(refs) == 0 {
 		if partial != nil {
 			return nibagent.ToolResult{Content: partial.Error() + ". No matches in available worlds."}
 		}
@@ -217,14 +221,16 @@ func (t *findTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Tool
 	if partial != nil {
 		fmt.Fprintf(&b, "%s.\n", partial.Error())
 	}
+	returned(ctx, call.ID, refs)
 	return nibagent.ToolResult{Content: b.String()}
 }
 
 // openTool reads one document's raw markdown and catalog metadata
 // (Reader.Raw) — the librarian's primary grounding move.
 type openTool struct {
-	reader       port.Reader
-	defaultWorld string
+	renderFragment func(string) (string, error)
+	reader         port.Reader
+	defaultWorld   string
 }
 
 func (t *openTool) Definition() llm.ToolDef {
@@ -245,7 +251,7 @@ func (t *openTool) step(args string) domain.LibrarianStep {
 		return domain.LibrarianStep{}
 	}
 	if anchor != "" {
-		return domain.LibrarianStep{Text: "opened §" + anchor + " of", Ref: ref}
+		return domain.LibrarianStep{Text: "opened §" + anchor + " of", Ref: ref, Visit: domain.LibrarianVisit{Subject: "#" + anchor}}
 	}
 	return domain.LibrarianStep{Text: "opened", Ref: ref}
 }
@@ -263,9 +269,6 @@ func (t *openTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Tool
 	raw, err := t.reader.Raw(ctx, world, docPath)
 	if err != nil {
 		return errResult(err)
-	}
-	if r := runFrom(ctx); r != nil {
-		r.addSource(domain.LibrarianSource{Ref: ref, Title: sourceTitle(raw.Metadata["title"], docPath), Version: raw.Metadata["version"]})
 	}
 
 	var b strings.Builder
@@ -327,6 +330,18 @@ func (t *openTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Tool
 		body = cut + fmt.Sprintf("\n\n[truncated — %d more bytes]", dropped)
 	}
 	b.WriteString(body)
+	if r := runFrom(ctx); r != nil {
+		r.addSource(domain.LibrarianSource{Ref: ref, Title: sourceTitle(raw.Metadata["title"], docPath), Version: raw.Metadata["version"]})
+		// Only links in the returned text count. Rendering for the path
+		// is best effort so it can never turn a successful read into an error.
+		refs := []domain.Ref{ref}
+		if t.renderFragment != nil {
+			if html, err := t.renderFragment(body); err == nil {
+				refs = append(refs, outboundRefs(html, world, docPath)...)
+			}
+		}
+		returned(ctx, call.ID, refs)
+	}
 	return nibagent.ToolResult{Content: b.String()}
 }
 

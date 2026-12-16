@@ -31,7 +31,7 @@ const (
 	OpArchive = "archive"
 )
 
-// Pulse is one write as the floor's recent activity lists it. Heard is when
+// Pulse is one write in the recent activity feed. Heard is when
 // this pod heard it, distinct per write to the microsecond: the live graph's
 // cursor, finer than At's whole seconds.
 type Pulse struct {

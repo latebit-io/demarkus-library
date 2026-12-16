@@ -71,6 +71,29 @@ func TestFetchParsesResult(t *testing.T) {
 	}
 }
 
+func TestFetchPinnedKnowledgeCredits(t *testing.T) {
+	fc := &fakeCaller{text: `status: ok
+version: 4
+modified: 2026-12-01T10:45:03Z
+agent: notebook
+user: mira+docs@example.org
+
+# Guide
+user: another@example.org`}
+	g := &Gateway{caller: fc}
+	raw, err := g.Fetch(authedCtx(t), "team", "/guide.md/v4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fc.gotTool != "mark_fetch" || fc.gotArgs["url"] != "mark://team/guide.md/v4" ||
+		fc.gotArgs["verbose"] != true || fc.gotArgs["force"] != true || fc.gotToken != "tok-123" {
+		t.Fatalf("pinned read = %s %v", fc.gotTool, fc.gotArgs)
+	}
+	if raw.Metadata["version"] != "4" || raw.Metadata["user"] != "mira+docs@example.org" || raw.Metadata["agent"] != "notebook" {
+		t.Errorf("pinned credits = %v", raw.Metadata)
+	}
+}
+
 func TestVerbsAndArgs(t *testing.T) {
 	cases := []struct {
 		name     string

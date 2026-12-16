@@ -1,0 +1,99 @@
+{{/* Who used the knowledge system lately (presence.go): listed with the
+     page, then fetched again as the list ages or the tab returns (islands.js). */}}
+{{define "presence"}}<section class="pulse presence" aria-label="Here lately" hx-get="/presence" hx-trigger="every 2m, refresh" hx-swap="innerHTML">{{template "presence-list" .}}</section>{{end}}
+
+{{/* The people, each with the clients seen for them: an agent, or this room. */}}
+{{define "presence-list"}}<h2 class="pulse-head">Here lately</h2>
+<ul class="presence-list" data-count="{{if not .Unavailable}}{{len .Items}}{{end}}">
+  {{- range .Items }}
+  <li><time datetime="{{ .Stamp }}">{{ .At }}</time>
+    <span class="pulse-by person">{{ .Person }}</span>
+    {{- with .Clients }}
+    <span class="presence-clients">{{range .}} <span class="pulse-by agent" title="connected with">{{ . }}</span>{{end}}</span>
+    {{- end }}</li>
+  {{- else }}
+  <li class="pulse-quiet">{{ if $.Unavailable }}The list is unavailable right now{{ else }}No one seen lately{{ end }}</li>
+  {{- end }}
+</ul>{{end}}
+
+{{define "presence-menu"}}<button class="pulse-people" type="button" popovertarget="activity-people">
+  <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.25"/><path d="M2.5 19c0-3.2 2.8-5.3 6.5-5.3s6.5 2.1 6.5 5.3M15.5 5a3.2 3.2 0 0 1 0 6.2M17.5 14c2.8.7 4 2.2 4 5"/></svg>
+  Here lately <span class="pulse-total">{{if not .Unavailable}}{{len .Items}}{{end}}</span>
+</button>
+<div class="paper-menu" popover id="activity-people">{{template "presence" .}}</div>{{end}}
+
+{{/* Only the list swaps. The document filter and presence menu stay put
+     across new writes. Only one pane, the focused one, has presence. */}}
+{{define "pulse"}}<section class="pulse" aria-label="Recent activity"{{ with .StreamURL }} hx-sse:connect="{{ . }}" hx-sse:close="done"{{ end }}>
+  <header class="pulse-heading">
+    <h2 class="pulse-head">Recent activity</h2>
+    {{- if .StreamURL }}<span class="pulse-state" hidden></span>{{end}}
+    {{- with .Presence }}{{template "presence-menu" .}}{{end}}
+  </header>
+  <div class="pulse-tools" hidden>
+    <div class="pulse-filters" role="group" aria-label="Filter the latest change per document">
+      <button type="button" data-activity-filter="" aria-pressed="true" title="Latest change per document">All <span></span></button>
+      <button type="button" data-activity-filter="publish" aria-pressed="false">Published <span></span></button>
+      <button type="button" data-activity-filter="append" aria-pressed="false">Appended <span></span></button>
+      <button type="button" data-activity-filter="archive" aria-pressed="false">Archived <span></span></button>
+    </div>
+    <label class="pulse-search">
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+      <input type="search" autocomplete="off" placeholder="Filter activity" aria-label="Filter by document, world, person or agent">
+    </label>
+    <button type="button" class="pulse-person-filter" hidden>
+      <span class="sr-only">Remove filter for </span><bdi></bdi>
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </div>
+  <p class="pulse-empty pulse-quiet" role="status" hidden>No matching activity. <button type="button">Clear filters</button></p>
+  {{- if .Unavailable }}
+  <ol class="pulse-list"><li class="pulse-quiet">Recent activity is unavailable right now</li></ol>
+  {{- else }}
+  {{template "pulse-list" .List}}
+  {{- end }}
+</section>{{end}}
+
+{{define "pulse-list"}}<ol class="pulse-list">
+  {{- range .Days }}
+  <li class="pulse-day">
+    <h3 class="pulse-date">{{.Day}} <span>UTC</span>{{with $.World}}<span class="pulse-world">{{.}}</span>{{end}}</h3>
+    <ol class="pulse-entries">
+      {{- range .Items }}
+      <li class="pulse-entry{{if .Fresh}} pulse-new{{end}}" data-op="{{ .Op }}" data-path="{{ .World }}{{ .Path }}">
+        <time datetime="{{ .Stamp }}" title="{{ .Stamp }}">{{ .Clock }}</time>
+        <span class="pulse-mark">{{template "activity-icon" .Op}}</span>
+        <div class="pulse-item">
+          <div class="pulse-title">
+            {{- if .Link }}{{template "preview-link" .Link}}{{else}}<span class="pulse-gone" title="{{.Path}}">{{.Title}}</span>{{end}}
+          </div>
+          <span class="pulse-what">{{ .Action }}{{if .EditionURL}} <a href="{{.EditionURL}}" aria-label="Open edition {{.Version}} of {{.Title}}">v{{.Version}}</a>{{end}}</span>
+          <div class="pulse-credit">
+            {{- if or (not $.World) .Folder }}
+            <span class="pulse-place" title="{{.World}}{{.Path}}">{{if not $.World}}{{.World}}{{if .Folder}} / {{end}}{{end}}{{.Folder}}</span>
+            {{- end }}
+            {{- if or .Person .Agent }}
+            <span class="pulse-author">
+              {{- with .Person }}<span class="pulse-by person"><button type="button" data-activity-by="person" title="Filter by person">{{template "credit-name" .}}</button></span>{{end}}
+              {{- if and .Person .Agent }} with {{end}}
+              {{- with .Agent }}<span class="pulse-by agent"><button type="button" data-activity-by="agent" title="Filter by writing agent">{{template "pulse-agent" .}}</button></span>{{end}}
+            </span>
+            {{- end }}
+          </div>
+        </div>
+      </li>
+      {{- end }}
+    </ol>
+  </li>
+  {{- else }}
+  <li class="pulse-quiet"><strong>No recent changes</strong>Edits to documents you can read will appear here.</li>
+  {{- end }}
+</ol>{{end}}
+
+{{define "pulse-agent"}}<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3c0 6-3 9-9 9 6 0 9 3 9 9 0-6 3-9 9-9-6 0-9-3-9-9ZM19 2v5m-2.5-2.5h5"/></svg><span class="sr-only">Writing agent </span>{{template "credit-name" .}}{{end}}
+
+{{define "activity-icon"}}<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+  {{- if eq . "append" }}<path d="M4 20l1-5L17 3a2 2 0 0 1 3 3L8 18l-4 2Zm11-15 4 4M12 20h8"/>
+  {{- else if eq . "archive" }}<path d="M3 4h18v5H3zM5 9v11h14V9m-9 4h4"/>
+  {{- else }}<path d="M6 3h8l5 5v13H5V3h1Zm7 0v6h6M9 13h6m-6 4h4"/>{{end}}
+</svg>{{end}}

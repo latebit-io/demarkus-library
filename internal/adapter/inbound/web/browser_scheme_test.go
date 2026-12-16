@@ -86,7 +86,9 @@ func TestBrowserSchemeSwitch(t *testing.T) {
 	b.waitFor(t, codeBg+` === "rgb(255, 255, 255)" && !`+darkFill)
 	b.eval(t, "window.__stayed = true")
 
-	x, y := b.centre(t, `nav form.scheme button[value="dark"]`)
+	x, y := b.centre(t, "button.nav-menu")
+	b.click(t, x, y)
+	x, y = b.centre(t, `nav form.scheme button[value="dark"]`)
 	b.click(t, x, y)
 	b.waitFor(t, darkPage)
 	if b.eval(t, `window.__stayed === true && document.querySelector('nav form.scheme [aria-pressed="true"]').value`) != "dark" {
@@ -99,6 +101,8 @@ func TestBrowserSchemeSwitch(t *testing.T) {
 
 	// A save the server refuses is taken back now, not at the next full load.
 	refuse.Store(true)
+	x, y = b.centre(t, "button.nav-menu")
+	b.click(t, x, y)
 	x, y = b.centre(t, `nav form.scheme button[value="light"]`)
 	b.click(t, x, y)
 	held("attached form")
@@ -147,8 +151,7 @@ func waitForCookie(t *testing.T, b *cdp, url, name, want string) {
 	t.Fatalf("cookie %s never became %q", name, want)
 }
 
-// On a narrow screen the nav wraps rather than running its doors off the
-// right edge, where they cannot be reached.
+// Keep the brand, search and menu within reach on narrow screens.
 func TestBrowserNavFitsNarrowScreen(t *testing.T) {
 	srv := browserServer(t, roomApp(t, librarianRoom(&fakeLibrarian{}).WithPaneScroll()))
 	b := launchBrowser(t)

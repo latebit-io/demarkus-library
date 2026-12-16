@@ -71,7 +71,7 @@ func (r Room) WithTextSearch(s textSearcher) Room {
 }
 
 // WithLiveEditions gives the focused document pane a stream that announces a
-// newer edition (live.go), and the floor and activity pane their pulse (live_pulse.go).
+// newer edition (live.go), and the activity pane its pulse (live_pulse.go).
 // The composition root calls it when a change feed is wired.
 func (r Room) WithLiveEditions(w port.LiveService) Room {
 	r.live = w
@@ -183,6 +183,7 @@ func (r Room) brandingHandler() BrandingHandler {
 //   - /presence                  who used the knowledge system lately, fragment (presence.go)
 //   - /t/<trail>                 the trail canvas (ADR 0005; format in trail.go)
 //   - /u                         the universe map fragment for the floor overlay (ADR 0006 §6)
+//   - /u/contents                a world's catalog inside an expanded card
 //   - /w/:world/d/<path>         a document, or the stacks when path ends in /
 //   - /w/:world/g/<path>         the graph neighborhood (links + backlinks)
 //   - /w/:world/u                the world map (catalog by directory cluster)
@@ -195,10 +196,11 @@ func (r Room) brandingHandler() BrandingHandler {
 //   - /w/:world/raw/<path>       unrendered source — the protocol escape
 //   - /w/:world/search?q=        the card catalog (LOOKUP) in that world
 //   - /w/:world/versions/<path>  edition history
+//   - /w/:world/contributors/<path>  on-demand credits across editions
 //   - /a, /a/ask, /a/stream      the AI librarian (Phase 4)
 //   - /a/stop, /a/new            stop the answer in flight; start the conversation over
 //   - /live?world=&path=&v=      the focused document's live-edition stream
-//   - /live/sources, /live/pulse the stale-answer stream; the focused pulse (floor or activity)
+//   - /live/sources, /live/pulse the stale-answer stream; the focused activity feed
 //
 // /w/ routes are the stable single-pane permalinks (and what the margin's
 // escape block points at); /t/ is where reading happens. The world-less 1a

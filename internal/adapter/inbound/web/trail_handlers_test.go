@@ -89,10 +89,9 @@ func TestTrailReaderOverlayRenders(t *testing.T) {
 	body := get(readingApp(t, svc), "/t/w.io/d/a.md?reader=0").Body.String()
 	for _, want := range []string{
 		`class="reader-backdrop"`,
-		`class="reader-scrim"`,
 		`class="reader-panel"`,
-		`class="reader-close"`,
-		`href="/t/w.io/d/a.md"`, // ✕ + scrim close to the bare trail
+		`class="reader-close" href="/t/w.io/d/a.md"`,
+		`id="ui:reader-details" popover`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("overlay missing %q", want)
@@ -102,7 +101,7 @@ func TestTrailReaderOverlayRenders(t *testing.T) {
 	if !strings.Contains(body, `class="canvas"`) {
 		t.Error("canvas should still render behind the reader overlay")
 	}
-	// The trust margin renders in the overlay AND on the focused canvas pane.
+	// The same record is available in Reader and on the focused pane.
 	if got := strings.Count(body, `class="doc-meta"`); got != 2 {
 		t.Errorf("doc-meta count = %d, want 2 (focused pane + overlay)", got)
 	}
@@ -133,7 +132,7 @@ func TestTrailReaderIsALensNotANavigation(t *testing.T) {
 		t.Errorf("calls = %v, want %v (reader pane stays cached; only focus reads live)", svc.calls, want)
 	}
 	// Close keeps the original focus (B = last ⇒ bare trail).
-	if !strings.Contains(body, `<a class="reader-scrim" href="/t/w.io/d/a.md/~/w.io/d/b.md"`) {
+	if !strings.Contains(body, `<a class="reader-close" href="/t/w.io/d/a.md/~/w.io/d/b.md"`) {
 		t.Error("close URL must preserve focus, not reset it")
 	}
 }
@@ -192,7 +191,7 @@ func TestTrailReaderMarginIsNotADeadEnd(t *testing.T) {
 	}
 	// The overlay offers no redundant "reader" link to itself: the two that
 	// remain are the canvas pane's head + margin affordances.
-	if got := strings.Count(body, `>reader</a>`); got != 2 {
+	if got := strings.Count(body, `href="/t/w.io/d/a.md?reader=0"`); got != 2 {
 		t.Errorf("reader affordance count = %d, want 2 (canvas only; overlay offers none)", got)
 	}
 }
@@ -340,18 +339,18 @@ func TestTrailMetadataLens(t *testing.T) {
 			Meta: []domain.Property{{Key: "etag", Value: "abc123"}}},
 	}}
 
-	// Default room: no "meta" affordance (the margin is docked there).
+	// No Details link when the record is already in the margin.
 	body := get(readingApp(t, svc), "/t/w.io/d/a.md").Body.String()
-	if strings.Contains(body, ">meta</a>") {
+	if strings.Contains(body, ">Details</a>") {
 		t.Errorf("meta affordance should be absent outside the pane-scroll room")
 	}
 
 	app := paneScrollApp(t, svc)
 
-	// Pane-scroll room: the head offers "meta" with the ?meta= lens URL and
+	// Pane-scroll room: the head offers "Details" with the ?meta= lens URL and
 	// carries the status chip — the marginless room's at-rest trust signal.
 	body = get(app, "/t/w.io/d/a.md").Body.String()
-	if !strings.Contains(body, `href="/t/w.io/d/a.md?meta=0">meta</a>`) {
+	if !strings.Contains(body, `href="/t/w.io/d/a.md?meta=0">Details</a>`) {
 		t.Errorf("meta affordance missing in the pane-scroll room: %s", body)
 	}
 	if !strings.Contains(body, `<span class="status status-accepted">accepted</span>`) {
@@ -361,12 +360,14 @@ func TestTrailMetadataLens(t *testing.T) {
 		t.Errorf("metadata overlay should be closed until summoned")
 	}
 
-	// Summoned: the overlay carries the record, pre-expanded, closing to the
-	// bare trail.
+	// The dialog leads with the readable record. Technical fields remain
+	// available on demand, and closing it returns to the bare trail.
 	body = get(app, "/t/w.io/d/a.md?meta=0").Body.String()
 	for _, want := range []string{
 		"meta-backdrop",
-		`<details class="meta-fold" open>`,
+		`<details class="meta-fold">`,
+		`Technical metadata</summary>`,
+		`hx-sse:connect="/w/w.io/contributors/a.md`,
 		"abc123",                // the out-of-band record reaches the card
 		"claude-code",           // provenance too
 		`href="/t/w.io/d/a.md"`, // close = bare trail
@@ -411,5 +412,22 @@ func TestTrailListingPanesReadNameIndexByFocus(t *testing.T) {
 	}
 	if strings.Join(index, ",") != "NameIndexCached,NameIndex" {
 		t.Errorf("name index reads = %v, want the body pane cached then the focus live", index)
+	}
+}
+
+func TestTrailListingSpinesMatchTheTrail(t *testing.T) {
+	svc := &fakeReading{docs: map[string]domain.Document{
+		"/":          {Path: "/", Title: "Index of /"},
+		"/policies/": {Path: "/policies/", Title: "Index of /policies/"},
+		"/a.md":      {Path: "/a.md", Title: "A"},
+		"/b.md":      {Path: "/b.md", Title: "B"},
+	}}
+	body := get(readingApp(t, svc), "/t/music/d/~~/music/d/policies/~~/music/d/a.md/~/music/d/b.md").Body.String()
+	for _, label := range []string{"music", "policies"} {
+		for _, class := range []string{"spine-title", "dock-title"} {
+			if !strings.Contains(body, `class="`+class+`">`+label+`</span>`) {
+				t.Errorf("missing %s for %q", class, label)
+			}
+		}
 	}
 }

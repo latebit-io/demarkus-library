@@ -11,7 +11,7 @@ import (
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
 )
 
-// pulseCap is how many recent writes the floor's pulse lists.
+// pulseCap is the number of recent documents kept for Activity.
 const pulseCap = 12
 
 // pulseLog is the pod's recent writes, newest first by write time, each
