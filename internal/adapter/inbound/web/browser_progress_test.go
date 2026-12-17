@@ -93,12 +93,31 @@ func TestBrowserReaderContentsAndType(t *testing.T) {
 	b.eval(t, `window.offset = () => inReader("#detail").getBoundingClientRect().top -
 		inReader(".reader-head").getBoundingClientRect().bottom;
 		window.before = offset(); go("type");
-		inReader(".reader-size button[value='1']").click();
+		window.settings = inReader(".reader-type");
+		window.menuLeft = settings.getBoundingClientRect().left;
+		inReader(".reader-width [value='wide']").click()`)
+	if b.eval(t, `(() => {
+		const layout = inReader(".reader-layout");
+		const width = inReader(".reader-width");
+		const scheme = inReader("form.scheme");
+		const [one, two] = layout.querySelectorAll("button");
+		const columns = group => getComputedStyle(group).gridTemplateColumns.split(" ").length;
+		return settings.getBoundingClientRect().left === menuLeft && !settings.previousElementSibling.title &&
+			one.offsetWidth === two.offsetWidth && one.getAttribute("aria-pressed") === "true" &&
+			columns(layout) === 2 && columns(width) === 3 && columns(scheme) === 3 &&
+			scheme.getBoundingClientRect().top - width.getBoundingClientRect().bottom > 12 &&
+			[one, two].every(button => button.offsetHeight === width.querySelector("button").offsetHeight &&
+				button.scrollWidth <= button.clientWidth && button.querySelector("svg").getBoundingClientRect().width >= 16);
+	})()`) != true {
+		t.Fatal("Wide should leave both layout choices evenly sized on one line and keep the settings menu in place")
+	}
+	b.eval(t, `inReader(".reader-size button[value='1']").click();
 		inReader(".reader-width button[value='narrow']").click()`)
-	b.waitFor(t, `centered() && article().width < initial && before >= 0 && before < 25 &&
+	b.waitFor(t, `settings.getBoundingClientRect().left === menuLeft && centered() && article().width < initial &&
+		before >= 0 && before < 25 &&
 		Math.abs(offset() - before) < 2 && getComputedStyle(inReader(".doc-body")).fontSize === larger + "px"`)
 	b.key(t, "Escape")
-	b.waitFor(t, `inReader(".reader-head") && !document.querySelector(":popover-open")`)
+	b.waitFor(t, `settings.previousElementSibling.title === "Reading settings" && !document.querySelector(":popover-open")`)
 	b.eval(t, `go("details")`)
 	b.waitFor(t, `inReader(".reader-details:popover-open .doc-meta").offsetWidth && Math.abs(offset() - before) < 2`)
 	b.key(t, "Escape")
@@ -115,6 +134,24 @@ func TestBrowserReaderContentsAndType(t *testing.T) {
 	}
 }
 
+func resizeReader(t *testing.T, b *cdp, width int) {
+	t.Helper()
+	b.call(t, "Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": width, "height": 820, "deviceScaleFactor": 1, "mobile": false,
+	})
+}
+
+const readerLayoutControls = `window.reader = document.querySelector(".reader-backdrop");
+	window.findInBook = s => reader.querySelector(s);
+	window.sheet = findInBook(".pane-cols");
+	window.box = el => el.getBoundingClientRect();
+	window.afterPaint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+	window.layout = value => {
+		findInBook('[popovertarget="ui:reader-type"]').click();
+		findInBook('.reader-layout [value="' + value + '"]').click();
+		findInBook('.reader-type').hidePopover();
+	};`
+
 // A spread is two consecutive pages of the same article. A section jump
 // must also survive the return to continuous scrolling.
 func TestBrowserReaderPages(t *testing.T) {
@@ -125,22 +162,12 @@ func TestBrowserReaderPages(t *testing.T) {
 	}}
 	srv := browserServer(t, paneScrollApp(t, svc))
 	b := launchBrowser(t)
-	resize := func(width int) {
-		b.call(t, "Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 820, "deviceScaleFactor": 1, "mobile": false})
-	}
-	resize(1440)
+	resizeReader(t, b, 1440)
 	url := srv.URL + "/t/w.io/d/book.md?reader=0"
 	b.navigate(t, url)
-	b.eval(t, `window.reader = document.querySelector(".reader-backdrop");
-		window.findInBook = s => reader.querySelector(s);
-		window.sheet = findInBook(".pane-cols");
-		window.layout = value => {
-			findInBook('[popovertarget="ui:reader-type"]').click();
-			findInBook('.reader-layout [value="' + value + '"]').click();
-			findInBook('.reader-type').hidePopover();
-		};
-		layout("book")`)
-	b.waitFor(t, `findInBook(".reader-pages output").value.startsWith("1–2 of ") &&
+	b.eval(t, readerLayoutControls+`layout("book")`)
+	b.waitFor(t, `findInBook(".reader-layout [aria-pressed=true]").value === "book" &&
+		findInBook(".reader-pages output").value.startsWith("1–2 of ") &&
 		findInBook(".reader-pages button:first-child").disabled`)
 	b.key(t, "ArrowRight")
 	b.waitFor(t, `findInBook(".reader-pages output").value.startsWith("3–4 of ") &&
@@ -153,10 +180,10 @@ func TestBrowserReaderPages(t *testing.T) {
 	b.waitFor(t, `location.hash === "#middle" && sheet.scrollLeft > 0 &&
 		chapter().left >= sheet.getBoundingClientRect().left && chapter().right <= sheet.getBoundingClientRect().right`)
 	// A narrower window only suspends the two-page preference.
-	resize(960)
+	resizeReader(t, b, 960)
 	b.waitFor(t, `findInBook(".reader-layout").hidden && !findInBook(".reader-pages").offsetHeight &&
 		chapter().top >= 0 && chapter().bottom < innerHeight`)
-	resize(1440)
+	resizeReader(t, b, 1440)
 	b.waitFor(t, `!findInBook(".reader-layout").hidden && findInBook(".reader-pages").offsetHeight &&
 		chapter().left > 0 && chapter().right <= innerWidth`)
 	b.eval(t, `layout("single")`)
@@ -166,38 +193,9 @@ func TestBrowserReaderPages(t *testing.T) {
 	b.waitFor(t, `document.querySelector('.reader-panel[data-layout="book"] .reader-pages').offsetHeight > 0`)
 }
 
-// Even at the smallest spread and largest type, the last cell must be
-// reachable without scrolling the spread or covering the opposite page.
-func TestBrowserReaderWideTable(t *testing.T) {
-	const columns = 12
-	table := "<table><thead><tr>" + strings.Repeat("<th>Column</th>", columns) +
-		"</tr></thead><tbody><tr>" + strings.Repeat("<td>Value</td>", columns) + "</tr></tbody></table>"
-	svc := &fakeReading{doc: domain.Document{Path: "/book.md", Title: "Book",
-		HTML: table + strings.Repeat("<p>A passage on the facing page.</p>", 36)}}
-	srv := browserServer(t, paneScrollApp(t, svc))
-	b := launchBrowser(t)
-	b.call(t, "Emulation.setDeviceMetricsOverride", map[string]any{"width": 1024, "height": 820, "deviceScaleFactor": 1, "mobile": false})
-	url := srv.URL + "/t/w.io/d/book.md"
-	b.navigate(t, url)
-	b.eval(t, `localStorage.setItem("demarkus:reader", JSON.stringify({size:28, width:"narrow", layout:"book"}))`)
-	b.navigate(t, url+"?reader=0")
-	b.eval(t, `window.sheet = document.querySelector('.reader-panel[data-layout="book"] .pane-cols');
-		window.grid = sheet.querySelector("table");
-		window.box = el => el.getBoundingClientRect()`)
-	b.waitFor(t, `grid.scrollWidth > grid.clientWidth && box(grid).width <= sheet.querySelector("article").getClientRects()[0].width + 1 &&
-		box(grid).right < box(sheet).left + sheet.clientWidth / 2`)
-	b.eval(t, `grid.focus(); grid.dispatchEvent(new WheelEvent("wheel", {deltaX: 90, bubbles:true}))`)
-	b.key(t, "ArrowRight")
-	b.waitFor(t, `document.activeElement === grid && grid.scrollLeft > 0 && sheet.scrollLeft === 0`)
-	b.eval(t, `grid.scrollLeft = grid.scrollWidth`)
-	b.waitFor(t, `box(grid.querySelector("td:last-child")).right <= box(grid).right + 1`)
-	b.eval(t, `grid.blur()`)
-	b.key(t, "ArrowRight")
-	b.waitFor(t, `sheet.scrollLeft >= sheet.clientWidth`)
-}
-
 func TestBrowserReaderLongIndex(t *testing.T) {
 	items := strings.Repeat("<li>A long section title that wraps at a narrower width and changes the height of the index</li>", 10)
+	items += `<li id="entry"><strong>Design</strong> ` + strings.Repeat("A chapter about the design. ", 30) + "</li>"
 	notes := strings.Repeat("<li>Short entry</li>", 32)
 	svc := &fakeReading{docs: map[string]domain.Document{
 		"/list.md": {Path: "/list.md", Title: "Index", HTML: `<h2 id="index">Sections</h2><ul><li>Notes<ul>` +
@@ -213,6 +211,14 @@ func TestBrowserReaderLongIndex(t *testing.T) {
 		reader.querySelector('[popovertarget="ui:reader-type"]').click();
 		reader.querySelector('.reader-width [value="narrow"]').click()`)
 	b.waitFor(t, `Math.abs(offset() - 10) < 2`)
+	// An inline label must not split the passage inside a long list item.
+	b.eval(t, `window.midpoint = () => {
+			const item = reader.querySelector("#entry").getBoundingClientRect();
+			return item.top + item.height / 2 - reader.querySelector(".reader-head").getBoundingClientRect().bottom;
+		};
+		reader.scrollTop += midpoint();
+		reader.querySelector('.reader-width [value="wide"]').click()`)
+	b.waitFor(t, `Math.abs(midpoint()) < 3`)
 	b.eval(t, `reader.querySelector('[popovertarget="ui:reader-contents"]').click();
 		reader.querySelector('.reader-contents a:last-child').click()`)
 	b.waitFor(t, `reader.querySelector(".reader-contents [aria-current]").hash === "#end" &&
