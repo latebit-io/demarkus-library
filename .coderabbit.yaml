@@ -35,7 +35,7 @@ reviews:
     - path: "**/*.go"
       instructions: >
         Repository-wide Go code-quality rules (from the demarkus coding
-        guidelines; see CLAUDE.md).
+        guidelines, summarized in AGENTS.md).
 
         Flag:
         - A function returning more than two values unless one is error, or
@@ -100,23 +100,29 @@ reviews:
         (port.ReadingService), never on the concrete service or any outbound
         adapter.
 
-        SSR-first, htmx-hard, no JSON (ADR 0003 — enforce strictly):
+        Go renders HTML and htmx handles navigation and forms. ADR 0014
+        qualifies ADR 0003 for browser interactions. See the front-end
+        philosophy in README.md.
+
         - NO JSON responses. Flag any `c.JSON(`, `json.Marshal` for a response
           body, or any serialized data crossing the wire. Responses are HTML
           (full page or fragment) via c.Render/c.HTML. The only non-HTML response
           allowed is the plain-text health check.
-        - NO client-side framework or client state. Flag React/Vue/Alpine/Stimulus,
-          a JS bundler/Node build, or client-side routing/stores.
+        - Keep the shared trail and focus addressable by URL. Flag client-only
+          routing, a second source of truth for server data, a JS framework,
+          or a bundler/Node build.
         - NO CDN asset references in templates. htmx (pinned, currently 4.0.2)
           and any future asset are vendored under web/static/ and served from the
           binary. Flag unpkg/jsdelivr/cdnjs/googleapis script or link tags.
-        - NO bespoke JS island without an ADR 0003 concession line. htmx
-          attributes (and official htmx extensions / a tiny _hyperscript snippet)
-          are the interaction layer; custom <script> logic needs justification.
+        - JavaScript is part of the supported reading experience. Use it for
+          layout, focus, keyboard controls, diagrams, streamed updates,
+          filtering and personal reading preferences. Check that these
+          interactions survive swaps, resize and history navigation.
+        - Keep ordinary links and forms where they work well. Do not require
+          a script-free alternative or a per-interaction ADR concession.
+          Review accessibility with JavaScript enabled.
         - Fragments and full pages share one handler + one template; flag a
           duplicate render path for the htmx vs full-load case.
-        - Every interaction must degrade without JS (server renders the full route);
-          flag anything reachable ONLY via htmx.
 
         Echo v5 specifics (NOT v4):
         - Handlers are `func(c *echo.Context) error` (Context is a struct).
@@ -173,9 +179,10 @@ reviews:
 
     - path: "**/*.html"
       instructions: >
-        html/template + htmx (ADR 0003). Server-rendered; htmx attributes only
-        where earned (hx-boost for navigation now). No client-side framework, no
-        JSON fetch. Assets are self-hosted from /static/ — flag any CDN script/link
+        html/template + htmx (ADRs 0003 and 0014). JavaScript-dependent
+        controls are supported. Check keyboard access, focus and semantic
+        markup. No client-side framework or JSON fetch.
+        Assets are self-hosted from /static/ — flag any CDN script/link
         tag (unpkg/jsdelivr/cdnjs/etc.). Any interpolated document content must
         already be sanitized server-side.
 

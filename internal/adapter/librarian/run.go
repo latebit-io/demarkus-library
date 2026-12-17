@@ -27,11 +27,10 @@ type run struct {
 	grace    time.Duration
 	cancel   context.CancelFunc // ends the run; set before the run is published
 
-	mu          sync.Mutex
-	steps       []domain.LibrarianStep
-	results     map[string][]domain.Ref // tool call ID → addresses awaiting ToolEnd
-	sources     []domain.LibrarianSource
-	sentSources int // sources already published
+	mu      sync.Mutex
+	steps   []domain.LibrarianStep
+	results map[string][]domain.Ref // tool call ID → addresses awaiting ToolEnd
+	sources []domain.LibrarianSource
 
 	// log holds every published event but tokens; message is the message
 	// streaming now, and messages counts completed ones so a subscription
@@ -90,13 +89,26 @@ func (r *run) addSource(src domain.LibrarianSource) {
 	r.sources = append(r.sources, src)
 }
 
-// unsentSources returns the sources recorded since the last call.
-func (r *run) unsentSources() []domain.LibrarianSource {
+// Sources are unique per document, but only a matching ToolEnd confirms
+// the particular section this step asked for. Parallel calls can finish
+// in either order, even when they share a source.
+func (r *run) confirmOpen(at int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	fresh := r.sources[r.sentSources:]
-	r.sentSources = len(r.sources)
-	return fresh
+	if at < 1 || at > len(r.steps) {
+		return
+	}
+	step := &r.steps[at-1]
+	for _, src := range r.sources {
+		if src.Ref == step.Ref {
+			step.Visit.Read = true
+			r.log = append(r.log, domain.LibrarianEvent{
+				Kind: domain.LibrarianSourceOpened, Text: src.Title, Ref: src.Ref, ReadStep: at,
+			})
+			r.changedLocked()
+			return
+		}
+	}
 }
 
 // exchange is the run as the transcript keeps it, owning its own slices.
@@ -286,9 +298,6 @@ func (l *Librarian) translate(conv *conversation, current *run) {
 			path.start(current, e, l.describe(e.Name, e.Args))
 		case nibevent.ToolEnd:
 			path.end(current, e)
-			for _, src := range current.unsentSources() {
-				current.publish(domain.LibrarianEvent{Kind: domain.LibrarianSourceOpened, Text: src.Title, Ref: src.Ref})
-			}
 		case nibevent.MaxTurnsReached:
 			current.notice(fmt.Sprintf("stopped at the turn cap (%d turns) — answering with what I have", e.Turns))
 		case nibevent.Error:

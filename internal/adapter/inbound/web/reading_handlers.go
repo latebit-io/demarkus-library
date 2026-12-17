@@ -93,8 +93,7 @@ func recordFor(world string, doc domain.Document) catalogRecord {
 	if path != doc.Path {
 		through = strings.TrimPrefix(doc.Path, path+"/v")
 	}
-	path = (&url.URL{Path: path}).EscapedPath()
-	contributors := "/w/" + url.PathEscape(world) + "/contributors" + path
+	contributors := documentRoute(world, "contributors", path)
 	if version, err := strconv.Atoi(through); err == nil && version > 0 {
 		contributors += "?through=" + strconv.Itoa(version)
 	}
@@ -102,7 +101,7 @@ func recordFor(world string, doc domain.Document) catalogRecord {
 		Type: doc.Type, Tags: tagLinks(world, doc.Tags), Properties: doc.Properties,
 		Modified: doc.Modified, Version: doc.Version, Agent: doc.Agent,
 		Writer: doc.User, Meta: doc.Meta, Date: date,
-		HistoryURL:      "/w/" + url.PathEscape(world) + "/versions" + path,
+		HistoryURL:      documentRoute(world, "versions", path),
 		ContributorsURL: contributors,
 	}
 }
@@ -312,9 +311,9 @@ func (h *ReadingHandler) present(c *echo.Context, doc domain.Document, err error
 		// Edit affordance only behind the turnstile (writes need an identity);
 		// in tokenless QUIC mode it stays hidden — writes are unsupported there.
 		if vm.Authenticated {
-			vm.EditURL = "/w/" + vm.WorldPath + "/edit" + doc.Path
+			vm.EditURL = documentRoute(opts.world, "edit", doc.Path)
 			vm.NewURL = "/w/" + vm.WorldPath + "/new?dir=" + url.QueryEscape(dirOf(doc.Path))
-			vm.AppendURL = "/w/" + vm.WorldPath + "/append" + doc.Path
+			vm.AppendURL = documentRoute(opts.world, "append", doc.Path)
 		}
 		vm.Backlinks = backlinkLinks(h.reading.Backlinks(c.Request().Context(), opts.world, doc.Path), func(r domain.Ref) string {
 			return docRoute(r.World, r.Path)

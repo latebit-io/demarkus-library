@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -371,6 +372,31 @@ func TestEditAffordancesCarryTrailContext(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("canvas affordance missing %q", want)
 		}
+	}
+}
+
+func TestDocumentRoutesKeepReservedCharacters(t *testing.T) {
+	const path = "/plans/a #b?%.md"
+	const escaped = "/plans/a%20%23b%3F%25.md"
+	svc := &fakeReading{doc: domain.Document{Title: "Plan", Path: path}, draft: domain.EditDraft{Path: path, Version: 2}}
+	app := authedApp(t, svc)
+	body := get(app, "/t/u/~/root/d"+escaped).Body.String()
+	for _, action := range []string{"edit", "append"} {
+		t.Run(action, func(t *testing.T) {
+			target := "/w/root/" + action + escaped
+			_, query, ok := strings.Cut(body, `href="`+target+"?")
+			query, _, _ = strings.Cut(query, `"`)
+			if !ok || !strings.Contains(query, "trail=") || !strings.Contains(query, "&amp;tpane=1") {
+				t.Fatalf("missing %s with return trail", target)
+			}
+			form := get(app, target+"?"+html.UnescapeString(query)).Body.String()
+			if !strings.Contains(form, `action="`+target+`"`) || !strings.Contains(form, `href="/t/u/~/root/d`+escaped+`"`) {
+				t.Errorf("edit action or return URL lost the filename for query %q", query)
+			}
+		})
+	}
+	if !strings.Contains(body, `href="/w/root/raw`+escaped+`"`) {
+		t.Fatal("source link lost the filename")
 	}
 }
 

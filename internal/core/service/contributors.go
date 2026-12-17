@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,9 +19,27 @@ const (
 	creditTTL   = 5 * time.Minute
 )
 
+var errCreditBudget = errors.New("contributor read exceeds remaining time budget")
+
+// Allow two quick batches, then one batch per second across the service.
+// A cold history must leave the broker capacity for ordinary reading.
+func (s *ReadingService) waitCredit(ctx context.Context) error {
+	if err := s.creditBudget.Wait(ctx); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// One token always fits the burst. The next slot is past the deadline.
+		return fmt.Errorf("%w: %w", errCreditBudget, err)
+	}
+	return nil
+}
+
 // Contributors checks the pinned editions under this reader's identity.
 // VERSIONS supplies only dates and links, so discard each body after reading its credits.
 func (s *ReadingService) Contributors(ctx context.Context, ref domain.Ref, through int, progress func(int, int)) (domain.Contributions, error) {
+	if err := s.waitCredit(ctx); err != nil {
+		return domain.Contributions{}, fmt.Errorf("list contributor editions %s%s: %w", ref.World, ref.Path, err)
+	}
 	history, err := s.Versions(ctx, ref.World, ref.Path)
 	if err != nil {
 		return domain.Contributions{}, err
@@ -45,21 +64,24 @@ func (s *ReadingService) Contributors(ctx context.Context, ref domain.Ref, throu
 		for i, listed := range batch {
 			group.Go(func() error {
 				credit, err := s.readCredit(batchCtx, ref, listed.Version)
-				if errors.Is(err, domain.ErrUnauthorized) {
-					return err
+				// A retained entry can vanish between listing and reading.
+				if errors.Is(err, domain.ErrNotFound) {
+					return nil
 				}
-				// If a snapshot is missing, keep the dated entry from VERSIONS
-				// and leave it marked unavailable, never anonymous.
-				if err == nil {
-					if credit.Modified.IsZero() {
-						credit.Modified = listed.Modified
-					}
-					batch[i] = credit
+				if err != nil {
+					return fmt.Errorf("fetch contributor edition %s%s/v%d: %w", ref.World, ref.Path, listed.Version, err)
 				}
+				if credit.Modified.IsZero() {
+					credit.Modified = listed.Modified
+				}
+				batch[i] = credit
 				return nil
 			})
 		}
-		if err := group.Wait(); err != nil {
+		if err = group.Wait(); err != nil {
+			if errors.Is(err, errCreditBudget) || (errors.Is(err, context.DeadlineExceeded) && ctx.Err() == context.DeadlineExceeded) {
+				break
+			}
 			return domain.Contributions{}, err
 		}
 	}
@@ -73,10 +95,13 @@ func (s *ReadingService) Contributors(ctx context.Context, ref domain.Ref, throu
 	}
 	// A slow history still has a usable timeline. A retry only needs to
 	// read the missing credits after re-checking the listing.
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) && result.Checked > 0 {
+	if err == nil {
+		err = ctx.Err()
+	}
+	if result.Checked > 0 && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errCreditBudget)) {
 		return result, nil
 	}
-	return result, ctx.Err()
+	return result, err
 }
 
 func retainedEditions(body, path string, through int) []domain.EditionCredit {
@@ -115,6 +140,9 @@ func (s *ReadingService) readCredit(ctx context.Context, ref domain.Ref, edition
 		defer func() { <-s.creditReads }()
 	case <-ctx.Done():
 		return domain.EditionCredit{}, ctx.Err()
+	}
+	if err := s.waitCredit(ctx); err != nil {
+		return domain.EditionCredit{}, err
 	}
 	epoch := s.credits.epoch(key)
 	raw, err := s.world.Fetch(ctx, ref.World, path)

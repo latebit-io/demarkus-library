@@ -33,7 +33,7 @@
            Metadata rides dedicated fields → the mark_publish metadata object,
            never a body frontmatter fence (ADR 0005 decision 11). -->
       <form class="edit-form" method="post"
-            action="/w/{{ .WorldPath }}/{{ if .Create }}new{{ else if .Append }}append{{ .Path }}{{ else }}edit{{ .Path }}{{ end }}" hx-boost="false">
+            action="{{ if .Create }}/w/{{ .WorldPath }}/new{{ else if .Append }}{{ documentRoute .World "append" .Path }}{{ else }}{{ documentRoute .World "edit" .Path }}{{ end }}" hx-boost="false">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         {{- if and (not .Create) (not .Append) }}
         <input type="hidden" name="version" value="{{ .Version }}">

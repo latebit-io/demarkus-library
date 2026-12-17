@@ -177,6 +177,7 @@ func (h *LibrarianHandler) streamAnswer(c *echo.Context, t trail, events <-chan 
 	var exchange librarianExchangeVM
 	var answered, stopped bool
 	var sources []librarianSourceVM
+	seen := make(map[string]bool)
 	var cited []domain.Ref      // what the latest render cited; the final message's list wins
 	var pending strings.Builder // the message in progress, not yet rendered in full
 	var rendered time.Time
@@ -205,7 +206,14 @@ func (h *LibrarianHandler) streamAnswer(c *echo.Context, t trail, events <-chan 
 			out.send("trace", fragment(c, "librarian-step", step))
 		case domain.LibrarianSourceOpened:
 			source := sourceVM(domain.LibrarianSource{Ref: ev.Ref, Title: ev.Text}, t, t.Focus)
-			sources = append(sources, source)
+			if !seen[source.Key] {
+				seen[source.Key] = true
+				sources = append(sources, source)
+			}
+			if at := ev.ReadStep; at > 0 && at <= len(exchange.Steps) && exchange.Steps[at-1].Key == source.Key {
+				exchange.Steps[at-1].Visit.Read = true
+				source.ReadStep = at
+			}
 			out.send("read", fragment(c, "librarian-read", source))
 		case domain.LibrarianError:
 			c.Logger().Error("librarian run failed", "err", ev.Text)

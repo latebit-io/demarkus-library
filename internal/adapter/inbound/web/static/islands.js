@@ -595,12 +595,15 @@
     keys.slice(0, Math.max(0, keys.length - positionsMax)).forEach(function (k) { delete positions[k]; });
     try { sessionStorage.setItem(positionsKey, JSON.stringify(positions)); } catch (err) { /* private mode: keep in memory */ }
   }
+  function restorePanePosition(pane) {
+    // A floor can be shorter than its saved position until catalogs load.
+    // Remember the clamped position so a reader's own scroll takes priority.
+    var reading = positions[paneKey(pane)], top = (reading && reading.top) || 0;
+    pane.scrollTop = top;
+    pane._restoreTop = pane.scrollTop < top ? pane.scrollTop : null;
+  }
   function restorePositions() {
-    scrollPanes().forEach(function (p) {
-      // Zero too: on load the browser's fragment jump may have moved a pane.
-      var reading = positions[paneKey(p)];
-      p.scrollTop = (reading && reading.top) || 0;
-    });
+    scrollPanes().forEach(restorePanePosition);
   }
   // E-reader furniture: a document pane's head reads "38% · 6 min left".
   // Only a document or listing body carries data-mark; a listing is not read.
@@ -687,6 +690,7 @@
   }
   document.addEventListener("scroll", function (e) {
     var pane = e.target.closest && e.target.closest("body.pane-scroll .pane, .reader-backdrop");
+    if (pane && pane._restoreTop != null && pane.scrollTop !== pane._restoreTop) pane._restoreTop = null;
     if (!pane || pane._progressFrame) return;
     pane._progressFrame = requestAnimationFrame(function () { pane._progressFrame = null; showProgress(pane); });
   }, { capture: true, passive: true });
@@ -709,17 +713,8 @@
   });
   window.addEventListener("pagehide", savePositions);
 
-  // Click engagement: clicking into a pane moves the VISUAL attention cue
-  // only — never the URL focus (re-focusing would collapse the panes to its
-  // right; the dock is the backtrack mechanism). Purely presentational: a
-  // CSS class, no fetch, no URL change, gone on the next server render —
-  // the same spirit as the graph hover-highlight above. Interactive targets
-  // (links, the ask bar) keep their own behavior; the ask bar lights its
-  // pane via :focus-within regardless.
-  // ADR 0003 concession: bespoke JS beyond htmx attributes, justified as
-  // presentational-only — a class toggle with no fetch, no URL change, no
-  // client state; htmx attributes cannot express click-scoped CSS toggling,
-  // and the no-JS room keeps the server-truth focus marker.
+  // A click highlights the pane locally. Changing URL focus would collapse
+  // the panes to its right. Links and form controls keep their own behavior.
   document.addEventListener("click", function (e) {
     var pane = e.target.closest && e.target.closest(".pane.body, .pane.focused");
     if (!pane) return;
@@ -1363,10 +1358,8 @@
   }
 
   // --- graph overlay (g) — ADR 0006 §4 ----------------------------------
-  // The overlay is server-rendered (templates/graph-overlay); this is the
-  // summon/dismiss glue ADR 0003 sanctions. Node clicks are plain trail links,
-  // so navigating dismisses it. Degrades: the margin "graph" link is a real /g/
-  // permalink; we only intercept it on the canvas (where the overlay exists).
+  // Only intercept the graph permalink on a canvas with an overlay.
+  // Following a node's trail link dismisses the overlay on navigation.
   function graphOverlay() { return graphBackdrop("#graph-overlay"); }
   function openGraph(restore) { showOverlay(graphOverlay(), restore); }
   function closeGraph() { hideOverlay(graphOverlay()); }
@@ -1734,8 +1727,9 @@
       if (!contents) throw new Error("Missing world contents");
       note.hidden = true;
       browseWorld(contents, state);
-      if (restoring && positions[paneKey(pane)]) pane.scrollTop = positions[paneKey(pane)].top;
-      else if (!restoring && state.open) revealWorldCard(inside.closest(".world-card"));
+      if (!state.open) return;
+      if (!restoring) revealWorldCard(inside.closest(".world-card"));
+      else if (pane.scrollTop === pane._restoreTop) restorePanePosition(pane);
     }).catch(function () {
       if (!inside.isConnected) return;
       target.replaceChildren();
@@ -2036,8 +2030,8 @@
     if (!box.value.trim() || (room && room.querySelector(".ask-live"))) return;
     form.requestSubmit(form.querySelector(".ask-send"));
   });
-  // htmx 4 sends after:swap on the request source. Only a successful
-  // exchange clears the form. The reader can draft while it streams.
+  // htmx also fires after:swap for swap:none. Only consume the submitted
+  // question when its exchange lands, keeping edits made during the POST.
   document.addEventListener("htmx:after:swap", function (e) {
     var source = e.target;
     if (!source.matches || !source.matches(".ask-form, .exchange-live")) return;
@@ -2045,9 +2039,11 @@
     if (!room) return;
     var busy = !!room.querySelector(".ask-live");
     room.querySelector(".ask-send").disabled = busy;
-    if (!source.matches(".ask-form")) return;
+    if (!source.matches(".ask-form") || !busy) return;
+    var ctx = e.detail.ctx;
+    if (!ctx.response.raw.ok || ctx.swap === "none") return;
     var box = source.querySelector(".ask-input");
-    source.reset();
+    if (box.value === ctx.request.body.get("question")) box.value = "";
     box.placeholder = "Ask a follow-up…";
     sizeQuestion(box);
     room.querySelector("#librarian-transcript").scrollTop = 0;
@@ -2069,15 +2065,17 @@
     recent: ["Recent", "M-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0M0-5v5l3 2"]
   };
   function readingPath(entry) {
-    var reads = new Map(), failed = new Set(), rounds = new Map(), cited = 0;
+    var reads = new Map(), confirmed = new Set(), failed = new Set(), rounds = new Map(), cited = 0;
     entry.querySelectorAll(".ask-sources [data-read]").forEach(function (source) {
       reads.set(source.dataset.read, source.dataset);
+      if (source.dataset.readStep) confirmed.add(source.dataset.readStep);
       if (source.hasAttribute("data-cited")) cited++;
     });
     var trace = entry.querySelector(".ask-trace"), worlds = new Set();
     if (trace) Array.from(trace.children).forEach(function (li, i) {
       var d = li.dataset;
       if (d.failed) failed.add(d.failed);
+      if (li.hasAttribute("data-opened")) confirmed.add(String(i + 1));
       if (!d.round || !Object.hasOwn(pathTools, d.visit) || d.visit === "question") return;
       if (d.ref) worlds.add(d.ref.split("/")[0]);
       if (!rounds.has(d.round)) rounds.set(d.round, []);
@@ -2091,7 +2089,7 @@
       col.forEach(function (n) {
         n.failed = failed.has(n.id);
         n.detail = n.subject || (n.ref && (worlds.size > 1 && n.link ? n.link.textContent : n.ref.slice(n.ref.indexOf("/"))));
-        var read = n.tool === "open" && !n.failed && reads.get(n.ref);
+        var read = n.tool === "open" && confirmed.has(n.id) && !n.failed && reads.get(n.ref);
         n.read = !!read;
         n.cited = read && read.cited !== undefined;
         n.title = read ? read.title : n.tool === "open" && n.ref ?
@@ -2319,16 +2317,9 @@
   });
 
   // --- node-hover highlight (map + graph) ------------------------------
-  // ADR 0003 concession (JS island): a hover affordance can't be expressed in
-  // SSR/CSS because an edge's two endpoints aren't DOM-adjacent to either node,
-  // so relating them needs a script. Purely presentational: no state that
-  // outlives the SVG, no fetch, no bearing on the URL-as-state contract, and
-  // it degrades to nothing without JS. Hovering a node lifts its incident
-  // edges (.edge-hot) and the nodes they connect (.node-hot). The graph pane
-  // toggles those classes in place. The world map, hundreds of nodes, must not
-  // repaint on hover (a per-node opacity fade re-rasterized the whole overlay
-  // every frame and blanked it), so it clones the lifted set into a second SVG
-  // sharing its viewBox and fades a paper scrim over the map on the compositor.
+  // The graph highlights connected nodes in place. On a large world map,
+  // per-node fades repainted the whole overlay every frame, so we lift
+  // the highlighted nodes into a second SVG and dim the rest together.
   var wmHoverHold = 350, wmHoverSwitch = 90; // ms: leave hold-off, node-switch settle
   var wmDragSlop = 4;                        // px before a press becomes a pan
   var wmCrowd = 40;                          // hot axons past this stop pulsing

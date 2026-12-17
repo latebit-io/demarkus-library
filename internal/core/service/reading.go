@@ -13,6 +13,7 @@ import (
 
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
 	"github.com/latebit-io/demarkus-library/internal/core/port"
+	"golang.org/x/time/rate"
 )
 
 // ReadingService implements port.ReadingService over a world gateway, a
@@ -34,8 +35,9 @@ type ReadingService struct {
 	pulse     pulseLog            // the recent activity feed (pulse.go)
 	fence     docFence            // keeps a hint's stale edition out of cache (changes.go)
 
-	credits     ttlCache[domain.EditionCredit]
-	creditReads chan struct{} // limit historical fetches across all readers
+	credits      ttlCache[domain.EditionCredit]
+	creditReads  chan struct{} // limit historical fetches across all readers
+	creditBudget *rate.Limiter // shared by histories only, never foreground reads
 	// graphParser decodes the hub's published /graph.md; nil (like hub "")
 	// leaves the floor on its mark_worlds + observed-links baseline.
 	graphParser port.GraphExportParser
@@ -60,8 +62,9 @@ func NewReadingService(world port.WorldGateway, renderer port.Renderer, cache po
 		hosts:     ttlCache[hostIndex]{retain: hubTTL},
 		hubs:      ttlCache[hubGraph]{retain: hubTTL},
 
-		credits:     ttlCache[domain.EditionCredit]{retain: creditTTL},
-		creditReads: make(chan struct{}, 2*creditBatch),
+		credits:      ttlCache[domain.EditionCredit]{retain: creditTTL},
+		creditReads:  make(chan struct{}, 2*creditBatch),
+		creditBudget: rate.NewLimiter(creditBatch, 2*creditBatch),
 	}
 }
 

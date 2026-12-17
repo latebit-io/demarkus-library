@@ -161,13 +161,14 @@
 {{define "librarian-step"}}<li
   {{- if .Visit.Tool }} data-visit="{{.Visit.Tool}}" data-round="{{.Visit.Round}}" data-from="{{.Visit.From}}"
     {{- with .Visit.Subject }} data-subject="{{.}}"{{end}}
+    {{- if .Visit.Read }} data-opened{{end}}
     {{- with .Key }} data-ref="{{.}}"{{end}}
   {{- end }}
   {{- with .Visit.FailedStep }} data-failed="{{.}}"{{end}}>{{ .Text }}{{ if .Href }} <a href="{{ .Href }}">{{ .Label }}</a>{{ end }}</li>{{end}}
 
-{{/* A confirmed read can arrive before the answer has citations. The
-     settled list carries the same markers, including after a reload. */}}
-{{define "librarian-read"}}<span hidden data-read="{{.Key}}" data-title="{{.Title}}"{{if .Cited}} data-cited{{end}}></span>{{end}}
+{{/* Live reads confirm individual steps. Once settled, the trace holds
+     those confirmations and the sources list names each document once. */}}
+{{define "librarian-read"}}<span hidden data-read="{{.Key}}" data-title="{{.Title}}"{{with .ReadStep}} data-read-step="{{.}}"{{end}}{{if .Cited}} data-cited{{end}}></span>{{end}}
 
 {{define "librarian-path"}}
 <button type="button" class="ask-path-open" aria-haspopup="dialog" aria-controls="ui:reading-path" hidden>

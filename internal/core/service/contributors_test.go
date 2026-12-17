@@ -5,12 +5,14 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
 	"github.com/latebit-io/demarkus-library/internal/core/port"
+	"golang.org/x/time/rate"
 )
 
 type historyGateway struct {
@@ -71,9 +73,8 @@ func TestContributorsUsesEditionCredits(t *testing.T) {
 			"/x.md/v6": {"version": "6", "user": "Sam"},
 			"/x.md/v5": {"version": "5", "user": " ada+library@example.org ", "agent": "Notebook"},
 			"/x.md/v4": {"version": "4", "user": " ", "author": "claim"},
-			"/x.md/v3": {"version": "9", "user": "wrong edition"},
 		},
-		fail: map[string]error{"/x.md/v2": domain.ErrNotFound},
+		fail: map[string]error{"/x.md/v2": domain.ErrNotFound, "/x.md/v3": domain.ErrNotFound},
 	}
 	svc := NewReadingService(world, nil, nil)
 	ref := domain.Ref{World: "team", Path: "/x.md"}
@@ -100,6 +101,56 @@ func TestContributorsUsesEditionCredits(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) || len(world.reads) != 7 || len(progress) < 2 {
 		t.Errorf("got %+v, reads %v, progress %v, want %+v", got, world.reads, progress, want)
+	}
+}
+
+func TestContributorFetchFailures(t *testing.T) {
+	ref := domain.Ref{World: "team", Path: "/x.md"}
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"transport", errors.New("broker offline")},
+		{"upstream timeout", context.DeadlineExceeded},
+		{"wrong edition", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world := &historyGateway{
+				raw:      domain.RawDocument{Body: "- [v2](/x.md/v2)"},
+				editions: map[string]map[string]string{"/x.md/v2": {"version": "9", "user": "wrong edition"}},
+				fail:     map[string]error{"/x.md/v2": tc.err},
+			}
+			got, err := NewReadingService(world, nil, nil).Contributors(t.Context(), ref, 0, nil)
+			if len(got.Editions) != 0 || err == nil || !strings.Contains(err.Error(), "fetch contributor edition team/x.md/v2") ||
+				(tc.err != nil && !errors.Is(err, tc.err)) {
+				t.Fatalf("unexpected credits %+v, error %v", got, err)
+			}
+		})
+	}
+}
+
+func TestContributorBudgetIsSharedAndKeepsPartialResults(t *testing.T) {
+	world := &historyGateway{
+		raw: domain.RawDocument{Body: "- [v5](/x.md/v5)\n- [v4](/x.md/v4)\n- [v3](/x.md/v3)\n- [v2](/x.md/v2)\n- [v1](/x.md/v1)"},
+		editions: map[string]map[string]string{
+			"/x.md/v5": {"version": "5"}, "/x.md/v4": {"version": "4"}, "/x.md/v3": {"version": "3"}, "/x.md/v2": {"version": "2"},
+		},
+	}
+	svc := NewReadingService(world, nil, nil)
+	// One history and one complete batch fit. No more tokens before the deadline.
+	svc.creditBudget = rate.NewLimiter(rate.Every(time.Hour), 1+creditBatch)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	ref := domain.Ref{World: "team", Path: "/x.md"}
+	got, err := svc.Contributors(port.WithReader(ctx, "one"), ref, 0, nil)
+	if err != nil || got.Checked != 4 || len(got.Editions) != 5 || !got.Editions[4].Unavailable {
+		t.Fatalf("partial history = %+v, err %v", got, err)
+	}
+	if _, err := svc.Contributors(port.WithReader(ctx, "two"), ref, 0, nil); !errors.Is(err, errCreditBudget) || len(world.reads) != 4 {
+		t.Fatalf("history budget not shared, reads %v, err %v", world.reads, err)
+	}
+	if _, err := svc.Raw(ctx, ref.World, ref.Path); err != nil {
+		t.Errorf("history exhausted the foreground read budget: %v", err)
 	}
 }
 

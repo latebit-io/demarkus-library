@@ -71,6 +71,9 @@ func (p *retrievalPath) end(r *run, e nibevent.ToolEnd) {
 		r.trace(domain.LibrarianStep{Text: "⚠ " + firstLine(e.Result), Visit: domain.LibrarianVisit{FailedStep: at}})
 		return
 	}
+	if e.Name == "open" && len(refs) > 0 {
+		r.confirmOpen(at)
+	}
 	for _, ref := range refs {
 		key := resultKey(ref)
 		// Match the most recent result in transcript order, even if the

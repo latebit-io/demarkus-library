@@ -1,4 +1,4 @@
-# CLAUDE.md
+# AGENTS.md
 
 Project context (architecture, patterns, roadmap, journals) lives in the
 demarkus-soul MCP server under `/demarkus-library/`. Shared, org-wide
@@ -55,7 +55,12 @@ reports whether the local golangci-lint matches the version CI pins.
 
 Hexagonal (ADR 0002): `internal/core/{domain,port,service}` knows nothing of
 Echo, QUIC, or goldmark; adapters live under `internal/adapter/{inbound,outbound}`;
-`cmd/demarkus-library` wires them. SSR-first, htmx-hard, no JSON (ADR 0003).
+`cmd/demarkus-library` wires them. Go serves HTML without a JSON tier, htmx
+handles navigation and forms, and the URL carries the shared trail (ADR 0003).
+JavaScript is part of the supported reading experience (ADR 0014). Keep
+ordinary links and forms where they work well. Browser interactions can
+require JavaScript without a parallel script-free UI. See the front-end
+philosophy in README.md.
 Branding layers: files for the room, in-world documents for a world (ADR 0008).
 
 ## Build and test

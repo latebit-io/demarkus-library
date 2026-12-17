@@ -314,19 +314,20 @@ func TestOpenTool_RecordsSourceForTheRun(t *testing.T) {
 	t.Parallel()
 
 	ports := newFakePorts()
+	ports.raw.Body += "\n\n## Steps\n\nCheck the release."
 	r := newRun("", "q", time.Now(), 0)
 	ctx := withRun(context.Background(), r)
 	tool := &openTool{reader: ports, defaultWorld: "root"}
-	tool.Execute(ctx, call("open", `{"path":"/ops/deploy.md"}`))
-	tool.Execute(ctx, call("open", `{"path":"/ops/deploy.md#steps"}`))
+	for _, args := range []string{`{"path":"/ops/deploy.md"}`, `{"path":"/ops/deploy.md#steps"}`} {
+		if res := tool.Execute(ctx, call("open", args)); res.IsError {
+			t.Fatalf("open %s: %s", args, res.Content)
+		}
+	}
 
-	got := r.unsentSources()
+	got := r.exchange("", false).Sources
 	want := []domain.LibrarianSource{{World: "root", Path: "/ops/deploy.md", Title: "Deploy runbook", Version: "4"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("sources = %+v; want one entry however often opened: %+v", got, want)
-	}
-	if again := r.unsentSources(); len(again) != 0 {
-		t.Errorf("sources re-sent: %+v", again)
 	}
 }
 

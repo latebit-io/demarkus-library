@@ -79,6 +79,16 @@ func TestContributorEditionPaths(t *testing.T) {
 	}
 }
 
+func TestContributorNoteCountsRetainedEditions(t *testing.T) {
+	svc := &fakeReading{contributions: domain.Contributions{
+		Through: 9, Checked: 1, Editions: []domain.EditionCredit{{Version: 9}, {Version: 8, Unavailable: true}},
+	}}
+	rec := get(readingApp(t, svc), "/w/team/contributors/note.md?through=9")
+	if !strings.Contains(rec.Body.String(), "1 of 2 editions checked") {
+		t.Error("the count must exclude editions that are no longer retained")
+	}
+}
+
 func TestContributorRequestBoundaries(t *testing.T) {
 	svc := &fakeReading{err: errors.New("private upstream error")}
 	app := readingApp(t, svc)

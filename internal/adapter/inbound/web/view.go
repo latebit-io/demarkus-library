@@ -107,8 +107,9 @@ func NewView() (*View, error) {
 			"version":    func() string { return "" },
 			"scheme":     func() string { return "" },
 			// Static functions keep the same values across requests.
-			"stockBrand":  DefaultBranding,
-			"creditParts": creditParts,
+			"stockBrand":    DefaultBranding,
+			"documentRoute": documentRoute,
+			"creditParts":   creditParts,
 		}).
 		ParseFS(templatesFS, "templates/*.html")
 	if err != nil {

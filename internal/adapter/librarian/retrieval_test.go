@@ -15,6 +15,7 @@ import (
 func TestRetrievalPathFollowsResultsAcrossRounds(t *testing.T) {
 	t.Parallel()
 	ports := newFakePorts()
+	ports.raw.Body += "\n\n## Steps\n\nCheck the release."
 	ports.catalog.Hits = []domain.CatalogHit{{World: "root", Path: "/ops/deploy.md"}}
 	provider := llmtest.NewScripted(
 		llmtest.ToolCalls(
@@ -30,6 +31,7 @@ func TestRetrievalPathFollowsResultsAcrossRounds(t *testing.T) {
 			llmtest.Call("f", "open", `{"world":"other","path":"/ops/deploy.md"}`),
 		),
 		llmtest.ToolCalls(llmtest.Call("g", "open", `{"path":"/ops/deploy.md"}`)),
+		llmtest.ToolCalls(llmtest.Call("section", "open", `{"path":"/ops/deploy.md#steps"}`)),
 		llmtest.Text("Done."),
 		llmtest.ToolCalls(llmtest.Call("h", "open", `{"path":"/ops/deploy.md"}`)),
 		llmtest.Text("Again."),
@@ -42,19 +44,26 @@ func TestRetrievalPathFollowsResultsAcrossRounds(t *testing.T) {
 	}
 	var live []domain.LibrarianStep
 	for _, ev := range collect(t, stream) {
-		if ev.Kind == domain.LibrarianTrace {
+		switch ev.Kind {
+		case domain.LibrarianTrace:
 			live = append(live, ev.TraceStep())
+		case domain.LibrarianSourceOpened:
+			if ev.ReadStep < 1 || ev.ReadStep > len(live) || live[ev.ReadStep-1].Ref != ev.Ref {
+				t.Fatalf("unmatched read: %+v", ev)
+			}
+			live[ev.ReadStep-1].Visit.Read = true
 		}
 	}
 	want := []domain.LibrarianVisit{
 		{Tool: "find", Subject: "deploy", Round: 1},
 		{Tool: "lookup", Subject: "deploy", Round: 1},
-		{Tool: "links", Round: 2, From: 2}, // both searches matched, last in call order wins
-		{Tool: "open", Round: 2},           // links returned this address in the same round
+		{Tool: "links", Round: 2, From: 2},   // both searches matched, last in call order wins
+		{Tool: "open", Round: 2, Read: true}, // links returned this address in the same round
 		{Tool: "open", Subject: "#missing", Round: 3, From: 3},
-		{Tool: "open", Round: 3}, // another world's document
+		{Tool: "open", Round: 3, Read: true}, // another world's document
 		{FailedStep: 5},
-		{Tool: "open", Round: 4, From: 3}, // the failed attempt supplies no results
+		{Tool: "open", Round: 4, From: 3, Read: true}, // the failed attempt supplies no results
+		{Tool: "open", Round: 5, From: 8, Subject: "#steps", Read: true},
 	}
 	got := make([]domain.LibrarianVisit, 0, len(live))
 	for _, step := range live {
@@ -63,7 +72,7 @@ func TestRetrievalPathFollowsResultsAcrossRounds(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("path = %+v, want %+v", got, want)
 	}
-	if history := l.History(ask.Conversation); len(history) != 1 || !slices.Equal(live, history[0].Steps) {
+	if history := l.History(ask.Conversation); len(history) != 1 || !slices.Equal(live, history[0].Steps) || len(history[0].Sources) != 3 {
 		t.Fatalf("history disagrees with the stream: %+v", history)
 	}
 	replay, ok := l.Attach(context.Background(), ask.Conversation, ask.ID)
@@ -149,7 +158,7 @@ func TestRetrievalPathUsesOnlyVisibleLinks(t *testing.T) {
 	}}
 	r := newRun("", "", time.Now(), time.Minute)
 	ctx := withRun(context.Background(), r)
-	if res := tool.Execute(ctx, call("open", `{"path":"/ops/guide.md#gone"}`)); !res.IsError || len(r.unsentSources()) != 0 || len(r.takeResults("t1")) != 0 {
+	if res := tool.Execute(ctx, call("open", `{"path":"/ops/guide.md#gone"}`)); !res.IsError || len(r.exchange("", false).Sources) != 0 || len(r.takeResults("t1")) != 0 {
 		t.Fatal("missing section counted as a read")
 	}
 	if res := tool.Execute(ctx, call("open", `{"path":"/ops/guide.md#first"}`)); res.IsError {

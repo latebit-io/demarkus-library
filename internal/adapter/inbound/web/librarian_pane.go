@@ -92,8 +92,9 @@ type librarianStepVM struct {
 // A citation can name a document that was already open on the trail.
 type librarianSourceVM struct {
 	previewLinkVM
-	Key   string
-	Cited bool
+	Key      string
+	Cited    bool
+	ReadStep int
 }
 
 func readingKey(ref domain.Ref) string {

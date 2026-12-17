@@ -3,7 +3,6 @@ package web
 import (
 	"html/template"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -75,7 +74,7 @@ func (h *ReadingHandler) Preview(c *echo.Context) error {
 // both body-link cards (derived from the link's /w/ route) and backlink-entry
 // cards (derived from the observed edge).
 func previewURL(r domain.Ref) string {
-	return "/w/" + url.PathEscape(r.World) + "/preview" + r.Path
+	return documentRoute(r.World, "preview", r.Path)
 }
 
 // refTitle names a backlink entry cheaply from its path (the full title rides

@@ -61,8 +61,8 @@ const (
 	// LibrarianTrace is one step of the visible tool-call trace — watch the
 	// librarian work the catalog.
 	LibrarianTrace LibrarianEventKind = "trace"
-	// LibrarianSourceOpened names a document the librarian opened: Text is
-	// its title, Ref its address.
+	// LibrarianSourceOpened confirms a read. Several steps can open
+	// different sections of the same source.
 	LibrarianSourceOpened LibrarianEventKind = "source"
 	// LibrarianAnswer carries one completed assistant message in full — the
 	// authoritative text the token fragments assembled toward. Tokens are
@@ -81,11 +81,12 @@ const (
 // the consumer escapes or renders it for its own surface. Ref is the document
 // a trace step touched or a source names; zero when there is none.
 type LibrarianEvent struct {
-	Kind    LibrarianEventKind
-	Text    string
-	Ref     Ref
-	Visit   *LibrarianVisit // immutable, only carried by trace events
-	Stopped bool            // on Done, the reader stopped this answer
+	Kind     LibrarianEventKind
+	Text     string
+	Ref      Ref
+	Visit    *LibrarianVisit // immutable, only carried by trace events
+	ReadStep int             // one-based open confirmed by this source, zero for a source list
+	Stopped  bool            // on Done, the reader stopped this answer
 }
 
 // LibrarianVisit places a tool call in one answer's reading path. Tools
@@ -98,6 +99,7 @@ type LibrarianVisit struct {
 	Round      int
 	From       int
 	FailedStep int
+	Read       bool // confirmed on this specific open in the recorded trace
 }
 
 // LibrarianStep is one line of an exchange's recorded trace; Ref is the

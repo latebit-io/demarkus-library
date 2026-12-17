@@ -225,6 +225,12 @@ tokens cross the cluster unencrypted. Rate limiting: these calls carry no
 client IP, so a broker with `trustForwardedFor: true` keys them on the library
 pod IP, and all readers share one bucket.
 
+Each Library instance gives contributor history a separate budget of four
+world requests per second, with a burst of eight. Listing editions and
+fetching uncached credits both use this budget. Ordinary document reads
+stay independent. If a long history runs out of time, readers can retry
+and reuse the credits already verified for their account.
+
 ## Deploy
 
 `Dockerfile` + Helm chart at `deploy/helm/demarkus-library`. Sessions ride in

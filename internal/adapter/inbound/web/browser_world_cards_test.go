@@ -46,6 +46,46 @@ func TestBrowserWorldCardContents(t *testing.T) {
 	b.waitFor(t, `location.pathname === "/t/u/~/team-a/d/plans/" && books() === "Plan B"`)
 }
 
+// Restored catalogs can arrive well after the new panes are interactive.
+func TestBrowserWorldCardLateRestore(t *testing.T) {
+	svc := graphFixture()
+	svc.floor = atlasFloor()
+	srv := browserServer(t, roomApp(t, NewRoom(svc, "team-a", "/index.md").WithPaneScroll()))
+	b := launchBrowser(t)
+	const loaded = `document.querySelector(".world-result") && !document.querySelector(".world-inside[aria-busy]")`
+	for _, tc := range []struct {
+		name   string
+		scroll bool
+		want   float64
+	}{
+		{"restore after growth", false, 4000},
+		{"keep reader scroll", true, 110},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b.navigate(t, srv.URL+"/t/u")
+			b.eval(t, `window.floorPane = () => document.querySelector(".worlds").closest(".pane");
+				document.head.appendChild(document.createElement("style")).textContent =
+					".worlds { padding-bottom: 2000px } .worlds:has(.world-result) { padding-bottom: 6000px }";
+				document.querySelector(".world-explore").click()`)
+			b.waitFor(t, loaded)
+			b.eval(t, `const ajax = htmx.ajax.bind(htmx);
+				htmx.ajax = (...args) => new Promise(resolve => { window.finishLoad = () => resolve(ajax(...args)) });
+				floorPane().scrollTop = 4000;
+				document.querySelector(".world-result a").click()`)
+			b.waitFor(t, `window.finishLoad && document.querySelector(".world-inside[aria-busy]") &&
+				floorPane().scrollTop > 110 && floorPane().scrollTop < 4000`)
+			if tc.scroll {
+				b.eval(t, `floorPane().scrollTop = 110`)
+			}
+			b.eval(t, `finishLoad()`)
+			b.waitFor(t, loaded)
+			if top := b.eval(t, `floorPane().scrollTop`); top != tc.want {
+				t.Fatalf("late catalog moved the pane to %v, want %v", top, tc.want)
+			}
+		})
+	}
+}
+
 // A map belongs to the card that opened it, even beside a different
 // focused world. The nav shortcut must still open the focused world's map.
 func TestBrowserWorldCardMap(t *testing.T) {

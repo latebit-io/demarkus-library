@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,41 @@ import (
 func doc(world, path string) paneAddr   { return paneAddr{Kind: paneDoc, World: world, Value: path} }
 func tag(world, t string) paneAddr      { return paneAddr{Kind: paneTag, World: world, Value: t} }
 func graph(world, path string) paneAddr { return paneAddr{Kind: paneGraph, World: world, Value: path} }
+
+func TestTrailFieldAcrossLibraryVersions(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, field string
+	}{
+		{"raw path for old replicas", "/café #1?%.md", "café #1?%.md"},
+		{"literal escape", "/a%23b.md", "a%23b.md"},
+		{"reserved separators", "/~/~~/a & b.md", "%7E/%7E%7E/a & b.md"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := trail{Panes: []paneAddr{graph("w", tc.path), doc("w", tc.path)}, Focus: 1}
+			query, err := url.ParseQuery(trailQuery(state, 1).Encode())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "w/g/" + tc.field + "/~/w/d/" + tc.field
+			if got := query.Get("trail"); got != want {
+				t.Fatalf("legacy field = %q, want %q", got, want)
+			}
+			got, err := trailFromQuery(query)
+			if err != nil || !slices.Equal(got.Panes, state.Panes) || got.Focus != state.Focus {
+				t.Errorf("field round trip = %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestTrailFieldDistinguishesLiteralSeparatorEscapes(t *testing.T) {
+	state := trail{Panes: []paneAddr{doc("w", "/%7E/%7E%7E/~/x.md")}}
+	field := trailRest(state)
+	got, err := parseTrailField(field, "0")
+	if err != nil || !strings.HasPrefix(field, "/t/") || !slices.Equal(got.Panes, state.Panes) {
+		t.Errorf("field = %q, decoded as %+v, %v", field, got, err)
+	}
+}
 
 func TestTrailRoundTrip(t *testing.T) {
 	cases := []struct {

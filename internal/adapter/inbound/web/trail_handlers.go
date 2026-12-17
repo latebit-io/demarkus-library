@@ -474,9 +474,9 @@ func (h *ReadingHandler) paneView(ctx context.Context, req *paneRequest) paneVM 
 		// instead of stranding the reader on the standalone document page.
 		if req.authed {
 			ret := editReturnQuery(trailState, paneIndex)
-			vm.EditURL = "/w/" + url.PathEscape(addr.World) + "/edit" + addr.Value + "?" + ret
+			vm.EditURL = documentRoute(addr.World, "edit", addr.Value) + "?" + ret
 			vm.NewURL = "/w/" + url.PathEscape(addr.World) + "/new?dir=" + url.QueryEscape(dirOf(addr.Value)) + "&" + ret
-			vm.AppendURL = "/w/" + url.PathEscape(addr.World) + "/append" + addr.Value + "?" + ret
+			vm.AppendURL = documentRoute(addr.World, "append", addr.Value) + "?" + ret
 		}
 		vm.Backlinks = backlinkLinks(h.reading.Backlinks(ctx, addr.World, addr.Value), func(r domain.Ref) string {
 			next := trailAfterClick(trailState, paneIndex, paneAddr{Kind: paneDoc, World: r.World, Value: r.Path})

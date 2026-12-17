@@ -136,8 +136,12 @@ func rewriteHref(href, world, basePath string) (string, domain.Ref, bool) {
 
 // Routes take decoded document paths. Keep their directory slashes and
 // escape filename characters that would otherwise start a query or fragment.
+func documentRoute(world, action, path string) string {
+	return "/w/" + url.PathEscape(world) + "/" + action + (&url.URL{Path: path}).EscapedPath()
+}
+
 func docRoute(world, worldPath string) string {
-	return "/w/" + url.PathEscape(world) + "/d" + (&url.URL{Path: worldPath}).EscapedPath()
+	return documentRoute(world, "d", worldPath)
 }
 
 // worldMapRoute is the shared permalink behind the nav, cards and map overlay.
@@ -147,5 +151,5 @@ func worldMapRoute(world string) string {
 
 // graphRoute is a document's reference-graph permalink.
 func graphRoute(world, worldPath string) string {
-	return "/w/" + url.PathEscape(world) + "/g" + (&url.URL{Path: worldPath}).EscapedPath()
+	return documentRoute(world, "g", worldPath)
 }

@@ -63,14 +63,16 @@ func TestPreviewSnippetTruncates(t *testing.T) {
 
 func TestPreviewSnippetFindsNaturalEnding(t *testing.T) {
 	opening := strings.Repeat("A café in Montréal ", 8) + "at noon"
-	if got := trimSnippet(opening + ". Audience: the whole group."); got != opening+"." {
-		t.Errorf("expected a complete sentence, got %q", got)
-	}
-	if got := trimSnippet(opening + " near the conservatory gardens"); got != opening+" near the…" {
-		t.Errorf("expected a whole word, got %q", got)
-	}
-	if got := trimSnippet(strings.Repeat("界", 200)); got != strings.Repeat("界", previewSnippetLen-1)+"…" {
-		t.Errorf("unexpected cut for unbroken text: %q", got)
+	for _, tc := range []struct{ name, input, want string }{
+		{"sentence boundary", opening + ". Audience: the whole group.", opening + "."},
+		{"word boundary", opening + " near the conservatory gardens", opening + " near the…"},
+		{"unbroken Unicode", strings.Repeat("界", 200), strings.Repeat("界", previewSnippetLen-1) + "…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := trimSnippet(tc.input); got != tc.want {
+				t.Errorf("trimSnippet = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -93,6 +95,19 @@ func TestPreviewHandlerServesCard(t *testing.T) {
 	// Served from the cache — a hover must not spend the live read budget.
 	if svc.called != "ReadCached" {
 		t.Errorf("preview used %q, want ReadCached", svc.called)
+	}
+}
+
+func TestPreviewURLPreservesFilename(t *testing.T) {
+	const path = "/dir/a#b?100%.md"
+	const escaped = "/dir/a%23b%3F100%25.md"
+	target := previewURL(domain.Ref{World: "team", Path: path})
+	if target != "/w/team/preview"+escaped {
+		t.Fatalf("preview URL = %q", target)
+	}
+	svc := &fakeReading{docs: map[string]domain.Document{path: {Title: "Plan", Path: path}}}
+	if card := get(readingApp(t, svc), target); !strings.Contains(card.Body.String(), `href="/w/team/d`+escaped+`"`) {
+		t.Error("the preview did not open the same document")
 	}
 }
 

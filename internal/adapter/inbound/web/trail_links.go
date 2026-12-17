@@ -90,7 +90,7 @@ func paneAddrFromRoute(href string) (paneAddr, string, bool) {
 	if !ok {
 		return paneAddr{}, "", false
 	}
-	addr, err := parsePaneChunk(rest)
+	addr, err := trailPath.parsePaneChunk(rest)
 	if err != nil || addr.World == "" {
 		return paneAddr{}, "", false
 	}

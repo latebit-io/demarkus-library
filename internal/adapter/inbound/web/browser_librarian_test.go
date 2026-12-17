@@ -49,6 +49,32 @@ func TestBrowserLibrarianCitations(t *testing.T) {
 		ask(".ask-input").value === ""`)
 }
 
+// Even swap:none fires after:swap. A successful POST only consumes the
+// text it sent, since the next question may already be under way.
+func TestBrowserLibrarianDraftDuringPost(t *testing.T) {
+	lib := &fakeLibrarian{events: []domain.LibrarianEvent{{Kind: domain.LibrarianAnswer, Text: "An answer."}}}
+	srv := browserServer(t, roomApp(t, NewRoom(graphFixture(), "w.io", "/index.md").WithPaneScroll().WithLibrarian(lib)))
+	b := launchBrowser(t)
+	b.navigate(t, srv.URL+"/t/a")
+	b.eval(t, `window.ask = sel => document.querySelector(sel);
+		window.box = ask(".ask-input");
+		box.form.addEventListener("htmx:after:swap", e => { window.statusCode = e.detail.ctx.response.status });
+		box.value = "界".repeat(1600);
+		ask(".ask-send").click()`)
+	b.waitFor(t, `window.statusCode === 400`)
+	if b.eval(t, `box.value === "界".repeat(1600) && !ask(".exchange") && !ask(".ask-send").disabled`) != true {
+		t.Fatal("a rejected question should remain editable")
+	}
+	b.eval(t, `box.value = "First question?";
+		ask(".ask-send").click();
+		box.value = "Next question?";
+		box.dispatchEvent(new Event("input", {bubbles:true}))`)
+	b.waitFor(t, `window.statusCode === 200 && ask(".ask-q")?.textContent === "First question?" && !ask(".ask-live")`)
+	if b.eval(t, `box.value`) != "Next question?" {
+		t.Fatal("the first POST erased the follow-up draft")
+	}
+}
+
 // Opening a source already on the trail can leave the conversation
 // collapsed for several swaps, with no textarea to carry the draft.
 func TestBrowserLibrarianCollapsedDraft(t *testing.T) {
@@ -104,8 +130,8 @@ func TestBrowserLibrarianLongAnswer(t *testing.T) {
 	b.waitFor(t, `topOf(".ask-list") < topOf(".ask-row") && ask(".ask-jump").textContent.includes("Question")`)
 }
 
-// One search, two parallel reads, and a failed attempt. The same drawing
-// should settle in place, keeping the camera and linking only actual reads.
+// Only completed calls should carry source links and citations, even
+// when another section of the same document was already opened.
 func TestBrowserLibrarianReadingPath(t *testing.T) {
 	a := domain.Ref{World: "w.io", Path: "/a.md"}
 	b := domain.Ref{World: "w.io", Path: "/b.md"}
@@ -115,10 +141,13 @@ func TestBrowserLibrarianReadingPath(t *testing.T) {
 		{Kind: domain.LibrarianTrace, Text: "searched", Visit: &domain.LibrarianVisit{Tool: "lookup", Round: 1, Subject: "A & B"}},
 		{Kind: domain.LibrarianTrace, Text: "opened", Ref: a, Visit: parallel},
 		{Kind: domain.LibrarianTrace, Text: "opened", Ref: b, Visit: parallel},
-		{Kind: domain.LibrarianSourceOpened, Text: "Books", Ref: b},
-		{Kind: domain.LibrarianSourceOpened, Text: "Archive <em>", Ref: a},
+		{Kind: domain.LibrarianSourceOpened, Text: "Books", Ref: b, ReadStep: 3},
+		{Kind: domain.LibrarianSourceOpened, Text: "Archive <em>", Ref: a, ReadStep: 2},
 		{Kind: domain.LibrarianTrace, Text: "opened", Ref: missing, Visit: &domain.LibrarianVisit{Tool: "open", Round: 3}},
 		{Kind: domain.LibrarianTrace, Text: "missing", Visit: &domain.LibrarianVisit{FailedStep: 4}},
+		{Kind: domain.LibrarianTrace, Text: "opened §more", Ref: a, Visit: &domain.LibrarianVisit{Tool: "open", Round: 4, Subject: "#more"}},
+		{Kind: domain.LibrarianTrace, Text: "opened §index", Ref: a, Visit: &domain.LibrarianVisit{Tool: "open", Round: 4, Subject: "#index"}},
+		{Kind: domain.LibrarianSourceOpened, Text: "Archive <em>", Ref: a, ReadStep: 7},
 		{Kind: domain.LibrarianAnswer, Text: `See <a href="mark://w.io/a.md">Archive</a>.`},
 	}}
 	svc := &fakeReading{doc: domain.Document{Title: "Doc", Path: "/doc.md", HTML: `<h2 id="reading-path">Reading path</h2>`}}
@@ -131,8 +160,9 @@ func TestBrowserLibrarianReadingPath(t *testing.T) {
 		ask(".ask-starters button").click()`)
 	page.waitFor(t, `ask(".ask-live") && ask(".ask-path-view .visit.failed")`)
 	page.eval(t, `ask(".ask-path-open").click()`)
-	page.waitFor(t, `pathNode(4) && ask("main").inert && ask(".reading-path .graph-fit").textContent==="100%"`)
+	page.waitFor(t, `pathNode(7)?.matches(".read") && ask("main").inert && ask(".reading-path .graph-fit").textContent==="100%"`)
 	if page.eval(t, `pathNode(2).getAttribute("transform").split(" ")[0] === pathNode(3).getAttribute("transform").split(" ")[0] &&
+		pathNode(2).matches(".read") && pathNode(3).matches(".read") && !pathNode(6).matches(".read") &&
 		ask('.reading-path .path-result[data-from="1"][data-to="2"]') &&
 		ask('.reading-path .path-result[data-from="1"][data-to="3"]') &&
 		pathNode(2).querySelector("title").textContent.includes("Archive <em>") &&
@@ -144,6 +174,7 @@ func TestBrowserLibrarianReadingPath(t *testing.T) {
 	page.waitFor(t, `ask(".reading-path .graph-fit").textContent==="143%"`)
 	close(lib.release)
 	page.waitFor(t, `!ask(".ask-live") && pathNode(2)?.matches("a.cited") && pathNode(3)?.matches("a:not(.cited)") &&
+		!pathNode(6).matches("a, .read, .cited") && pathNode(7).matches("a.cited") && document.querySelectorAll(".ask-source").length === 2 &&
 		ask(".reading-path .path-marker").textContent === "Cited document" &&
 		ask(".reading-path .graph-fit").textContent==="143%" && !ask(".ask-path-view svg")`)
 	page.eval(t, `pathNode(2).focus()`)

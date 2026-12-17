@@ -422,12 +422,27 @@ func TestTrailListingSpinesMatchTheTrail(t *testing.T) {
 		"/a.md":      {Path: "/a.md", Title: "A"},
 		"/b.md":      {Path: "/b.md", Title: "B"},
 	}}
-	body := get(readingApp(t, svc), "/t/music/d/~~/music/d/policies/~~/music/d/a.md/~/music/d/b.md").Body.String()
-	for _, label := range []string{"music", "policies"} {
-		for _, class := range []string{"spine-title", "dock-title"} {
-			if !strings.Contains(body, `class="`+class+`">`+label+`</span>`) {
-				t.Errorf("missing %s for %q", class, label)
+	const path = "/t/music/d/~~/music/d/policies/~~/music/d/a.md/~/music/d/b.md"
+	body := get(readingApp(t, svc), path).Body.String()
+	for _, tc := range []struct{ title, href string }{
+		{"music", path + "?focus=0"},
+		{"policies", path + "?focus=1"},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			for _, class := range []string{"spine-title", "dock-title"} {
+				want := `class="` + class + `">` + tc.title + `</span>`
+				found := false
+				for _, link := range strings.Split(body, "<a ")[1:] {
+					anchor, _, _ := strings.Cut(link, "</a>")
+					if strings.Contains(anchor, `href="`+tc.href+`"`) && strings.Contains(anchor, want) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Errorf("missing %s %q on link to %s", class, tc.title, tc.href)
+				}
 			}
-		}
+		})
 	}
 }

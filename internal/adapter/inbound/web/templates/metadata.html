@@ -90,7 +90,7 @@
       <div class="escape">
         <code>{{ .MarkURL }}</code>{{if .EscapeCopy}}{{template "copy-mark" .MarkURL}}{{end}}
         <span class="escape-links">
-          <a href="/w/{{ .WorldPath }}/raw{{ .Path }}">source</a>
+          <a href="{{ documentRoute .World "raw" .Path }}">source</a>
           <a href="{{ .HistoryURL }}">editions</a>
           {{- if .ReaderURL }} <a href="{{ .ReaderURL }}">reader</a>{{ end }}
           {{- /* Keep graph and map permalinks out of boosted navigation so islands.js can open them here. */ -}}
@@ -123,7 +123,7 @@
     </div>
     {{- if $grouped }}{{template "credit-overview" .}}{{end}}
     {{- template "credit-timeline" .}}
-    <p class="credit-note">{{if lt .Checked .Through}}{{.Checked}} of {{.Through}} editions checked{{else if eq .Checked 1}}1 edition checked{{else}}{{.Checked}} editions checked{{end}}
+    <p class="credit-note">{{if lt .Checked (len .Editions)}}{{.Checked}} of {{len .Editions}} editions checked{{else if eq .Checked 1}}1 edition checked{{else}}{{.Checked}} editions checked{{end}}
       {{- if .Uncredited }} · {{.Uncredited}} uncredited{{end}}
       {{- if and (not .People) .Agents }} · No people named{{end}}
       {{- if lt .Checked (len .Editions) }} · <button type="button" class="credit-retry">Try again</button>{{end}}</p>

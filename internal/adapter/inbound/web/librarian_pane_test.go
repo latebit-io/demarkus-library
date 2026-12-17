@@ -555,22 +555,24 @@ func TestLibrarianContextFollowsFocus(t *testing.T) {
 	}, errs: map[string]error{"/gone.md": domain.ErrNotFound}}
 	app := roomApp(t, NewRoom(svc, "w.io", "/index.md").WithLibrarian(&fakeLibrarian{}))
 	// The form and starter questions use the same selection the POST sends.
-	for _, tc := range []struct{ trail, title string }{
-		{"w.io/d/a.md/~/a", "Before"},
-		{"a/~/w.io/d/b.md", "After"},
-		{"w.io/d/a.md/~/a/~/w.io/d/b.md?focus=2", "After"},
-		{"w.io/d/gone.md/~/a", ""},
-		{"u/~/a", ""},
+	for _, tc := range []struct{ name, trail, title string }{
+		{"left neighbor", "w.io/d/a.md/~/a", "Before"},
+		{"right neighbor", "a/~/w.io/d/b.md", "After"},
+		{"focused on the right", "w.io/d/a.md/~/a/~/w.io/d/b.md?focus=2", "After"},
+		{"missing document", "w.io/d/gone.md/~/a", ""},
+		{"universe floor", "u/~/a", ""},
 	} {
-		body := get(app, "/t/"+tc.trail).Body.String()
-		_, scope, ok := strings.Cut(body, `id="ask-context"`)
-		scope, _, _ = strings.Cut(scope, "</div>")
-		hasDoc := tc.title != ""
-		if !ok || strings.Contains(scope, "preview-host") != hasDoc ||
-			(hasDoc && !strings.Contains(scope, ">"+tc.title+"</a>")) ||
-			strings.Contains(body, "Summarize this document") != hasDoc {
-			t.Errorf("%s: scope = %.400s, want %q", tc.trail, scope, tc.title)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			body := get(app, "/t/"+tc.trail).Body.String()
+			_, scope, ok := strings.Cut(body, `id="ask-context"`)
+			scope, _, _ = strings.Cut(scope, "</div>")
+			hasDoc := tc.title != ""
+			if !ok || strings.Contains(scope, "preview-host") != hasDoc ||
+				(hasDoc && !strings.Contains(scope, ">"+tc.title+"</a>")) ||
+				strings.Contains(body, "Summarize this document") != hasDoc {
+				t.Errorf("%s: scope = %.400s, want %q", tc.trail, scope, tc.title)
+			}
+		})
 	}
 }
 
