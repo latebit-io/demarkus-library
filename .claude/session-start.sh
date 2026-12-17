@@ -22,7 +22,7 @@ demarkus-library standards bootstrap (SessionStart hook).
 Before writing code, read the shared rules: mark://latebit/projects/demarkus/guidelines.md
 and mark://latebit/projects/demarkus/patterns.md in the knowledge system. Project
 context is in the soul at /demarkus-library/ (index.md, roadmap.md tail, adr/, debt.md).
-CLAUDE.md carries the same hard rules inline if MCP is unavailable.
+AGENTS.md carries the same hard rules inline if MCP is unavailable.
 
 Load-bearing rules: at most two return values unless one is error or comma-ok; a parameter
 struct past four arguments; no duplicated logic; every error handled or wrapped;

@@ -1,0 +1,168 @@
+{{/* The document record is shared by the Reader menu, the trail dialog and
+     the permalink margin. Only the first two need a title of their own. */}}
+{{define "doc-meta"}}<div class="doc-meta">
+      {{- if .ShowTitle }}
+      <div class="record-world">{{template "world-mark" .World}}<span>{{brand .World}}</span></div>
+      <h2 class="record-title">{{ .Title }}</h2>
+      {{- end }}
+      <div class="record-line">
+        <span class="status status-{{ .Status }}">{{ .Status }}</span>
+        {{- if .Type }}<span>{{ .Type }}</span>{{end}}
+        {{- if or .Version .Date }}
+        <span class="record-edition">
+          {{- if .Version }}<a href="{{ .HistoryURL }}">Edition {{ .Version }}</a>{{end}}
+          {{- if .Date }}<time title="{{ .Modified }}" datetime="{{ .Modified }}">{{ .Date }}</time>{{end}}
+        </span>
+        {{- end }}
+      </div>
+      {{- if or .Writer .Agent }}
+      <div class="record-byline">
+        {{- if .Writer }}<span>Edited by {{template "credit-name" .Writer}}</span>{{end}}
+        {{- if .Agent }}<span>Writing agent {{template "credit-name" .Agent}}</span>{{end}}
+      </div>
+      {{- end }}
+      <details class="contributors" hx-sse:connect="{{ .ContributorsURL }}" hx-trigger="toggle once, retrycredits" hx-sse:close="done">
+        <summary><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.25"/><path d="M2.5 19c0-3.2 2.8-5.3 6.5-5.3s6.5 2.1 6.5 5.3M15.5 5a3.2 3.2 0 0 1 0 6.2M17.5 14c2.8.7 4 2.2 4 5"/></svg>Contributors</summary>
+        <div class="contributor-body" aria-live="polite">Checking editions…</div>
+      </details>
+      {{- if .Tags }}
+      <section class="record-tags">
+        <h3 class="meta-head">Tags</h3>
+        <ul class="tags">
+          {{- range .Tags }}
+          <li><a href="{{ .URL }}">{{ .Name }}</a></li>
+          {{- end }}
+        </ul>
+      </section>
+      {{- end }}
+      {{- if .Backlinks }}
+      <section class="backlinks">
+        <h3 class="meta-head">referenced by</h3>
+        <ul>
+          {{- range .Backlinks }}
+          <li>{{template "preview-link" .}}</li>
+          {{- end }}
+        </ul>
+      </section>
+      {{- end }}
+      {{- if or .Type .Modified .Version .Agent .Writer .Meta .Properties }}
+      <details class="meta-fold">
+        <summary><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H4v14h4M16 5h4v14h-4M14 4l-4 16"/></svg>Technical metadata</summary>
+        {{- if or .Type .Modified }}
+        <section class="okf" aria-label="Open Knowledge Format">
+          <p class="meta-head">Open Knowledge Format</p>
+          <dl class="okf-fields">
+            {{- if .Type }}<dt>type</dt><dd>{{ .Type }}</dd>{{ end }}
+            {{- if .Modified }}<dt>timestamp</dt><dd>{{ .Modified }}</dd>{{ end }}
+          </dl>
+        </section>
+        {{- end }}
+        {{- if or .Version .Agent .Writer }}
+        <p class="meta-head">Edition</p>
+        <dl class="provenance">
+          {{- if .Version }}<dt>version</dt><dd><a href="{{ .HistoryURL }}">{{ .Version }}</a></dd>{{ end }}
+          {{- if .Writer }}<dt>user</dt><dd>{{ .Writer }}</dd>{{ end }}
+          {{- if .Agent }}<dt>agent</dt><dd>{{ .Agent }}</dd>{{ end }}
+        </dl>
+        {{- end }}
+        {{- /* Every remaining out-of-band metadata key (importance, etag,
+               content-hash, publisher-custom). */ -}}
+        {{- if .Meta }}
+        <section class="meta-extra">
+          <p class="meta-head">Catalog fields</p>
+          <dl>
+            {{- range .Meta }}
+            <dt>{{ .Key }}</dt><dd>{{ .Value }}</dd>
+            {{- end }}
+          </dl>
+        </section>
+        {{- end }}
+        {{- if .Properties }}
+        <p class="meta-head">Document properties</p>
+        <dl class="properties">
+          {{- range .Properties }}
+          <dt>{{ .Key }}</dt><dd>{{ .Value }}</dd>
+          {{- end }}
+        </dl>
+        {{- end }}
+      </details>
+      {{- end }}
+      <div class="escape">
+        <code>{{ .MarkURL }}</code>{{if .EscapeCopy}}{{template "copy-mark" .MarkURL}}{{end}}
+        <span class="escape-links">
+          <a href="{{ documentRoute .World "raw" .Path }}">source</a>
+          <a href="{{ .HistoryURL }}">editions</a>
+          {{- if .ReaderURL }} <a href="{{ .ReaderURL }}">reader</a>{{ end }}
+          {{- /* Keep graph and map permalinks out of boosted navigation so islands.js can open them here. */ -}}
+          {{- if .GraphURL }} <a href="{{ .GraphURL }}" class="graph-open" hx-boost="false" title="Reference graph, {{ .GraphDegree }} linked (g)">graph <kbd>g</kbd> <span class="degree">{{ .GraphDegree }}</span></a>{{ end }}
+          {{- if .MapURL }} <a href="{{ .MapURL }}" class="map-open" hx-boost="false" data-map-world="{{ .World }}" aria-haspopup="dialog" title="World map (m)">map <kbd>m</kbd></a>{{ end }}
+          {{- if .EditURL }} <a href="{{ .EditURL }}" hx-boost="false" class="edit-link">edit</a>{{ end }}
+          {{- if .NewURL }} <a href="{{ .NewURL }}" hx-boost="false" class="edit-link">new</a>{{ end }}
+          {{- if .AppendURL }} <a href="{{ .AppendURL }}" hx-boost="false" class="edit-link">append</a>{{ end }}
+        </span>
+      </div>
+</div>{{end}}
+
+{{define "credit-name"}}<bdi>{{range $i, $part := creditParts .}}{{if $i}}<wbr>{{end}}{{$part}}{{end}}</bdi>{{end}}
+
+{{/* Both views use the same edition records. No additional reads on tab changes. */}}
+{{define "contributor-list"}}<div class="contributor-list">
+  {{- if .Problem }}
+    <p>{{ .Problem }} <button type="button" class="credit-retry">Try again</button></p>
+  {{- else }}
+    {{- $grouped := or .People .Agents }}
+    <div class="credit-tools" role="group" aria-label="Contribution history">
+      {{- if $grouped }}
+      <button type="button" data-credit-view="overview" aria-pressed="true">Overview</button>
+      <button type="button" data-credit-view="timeline" aria-pressed="false">Timeline</button>
+      {{- else }}<span>Timeline</span>{{end}}
+      {{- if gt (len .Editions) 1 }}
+      <button type="button" class="credit-sort"{{if $grouped}} hidden{{end}}><span>Newest first</span>
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4"/></svg></button>
+      {{- end }}
+    </div>
+    {{- if $grouped }}{{template "credit-overview" .}}{{end}}
+    {{- template "credit-timeline" .}}
+    <p class="credit-note">{{if lt .Checked (len .Editions)}}{{.Checked}} of {{len .Editions}} editions checked{{else if eq .Checked 1}}1 edition checked{{else}}{{.Checked}} editions checked{{end}}
+      {{- if .Uncredited }} · {{.Uncredited}} uncredited{{end}}
+      {{- if and (not .People) .Agents }} · No people named{{end}}
+      {{- if lt .Checked (len .Editions) }} · <button type="button" class="credit-retry">Try again</button>{{end}}</p>
+  {{- end }}
+</div>{{end}}
+
+{{define "credit-overview"}}<div class="credit-overview">
+  {{- range $group := .Groups }}{{if .Members}}
+  <section class="credit-group">
+    <h3 class="meta-head">{{ .Label }}</h3>
+    {{- range .Members }}
+    <details class="credit">
+      <summary>{{template "credit-name" .Name}}<span>{{.Count}} {{if eq .Count 1}}edition{{else}}editions{{end}}</span></summary>
+      {{- range .Credits }}
+      <div class="credit-editions">
+        {{- if .With }}<span>{{ $group.With }} {{template "credit-name" .With}}</span>
+        {{- else if and $.People $.Agents }}<span>{{ $group.Missing }}</span>{{end}}
+        <div class="credit-links">{{range .Versions}}<a href="{{$.DocumentURL}}/v{{.}}">v{{.}}</a>{{end}}</div>
+      </div>
+      {{- end }}
+    </details>
+    {{- end }}
+  </section>
+  {{- end }}{{end}}
+</div>{{end}}
+
+{{define "credit-timeline"}}<ol class="credit-timeline" aria-label="Edit timeline"{{if or .People .Agents}} hidden{{end}}>
+  {{- range .Editions }}
+  <li{{if eq .Version $.Through}} aria-current="step"{{end}}>
+    <div class="credit-when">
+      {{- if .Modified.IsZero }}<span>Date unavailable</span>
+      {{- else }}<time datetime="{{.Modified.Format "2006-01-02T15:04:05Z07:00"}}" title="{{.Modified.Format "2 Jan 2006, 15:04:05 MST"}}">{{.Modified.Format "2 Jan 2006"}} <span>{{.Modified.Format "15:04 MST"}}</span></time>{{end}}
+      {{- if .Unavailable }}<span>v{{.Version}}</span>
+      {{- else }}<a href="{{$.DocumentURL}}/v{{.Version}}" aria-label="Open edition {{.Version}}">v{{.Version}}</a>{{end}}
+    </div>
+    {{- if .Unavailable }}Edition unavailable
+    {{- else if .User }}{{template "credit-name" .User}}{{if .Agent}} with {{template "credit-name" .Agent}}{{end}}
+    {{- else if .Agent }}Writing agent {{template "credit-name" .Agent}}
+    {{- else }}No contributor recorded{{end}}
+  </li>
+  {{- end }}
+</ol>{{end}}

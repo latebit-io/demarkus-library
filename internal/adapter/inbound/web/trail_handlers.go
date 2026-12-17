@@ -36,11 +36,7 @@ type canvasVM struct {
 	Dock      dockVM         // the bottom orientation strip (ADR 0006 §2)
 	Graph     graphOverlayVM // the on-demand graph overlay (ADR 0006 §4)
 
-	// The world-map overlay shell (ADR 0006 §5, on-demand discovery): empty
-	// until summoned, then htmx-loaded lazily so an unopened map costs no read.
-	MapHas       bool
-	MapWorld     string
-	MapWorldPath string
+	MapWorld string // default world for the nav and m, empty on the universe
 
 	// The universe overlay shell (ADR 0006 §6): present whenever the universe
 	// floor is on the canvas, where its "view as map" trigger lives. Lazy — the
@@ -79,6 +75,7 @@ type paneVM struct {
 	WorldPath   string
 	Path        string
 	Content     template.HTML
+	links       documentLinks // the focused article's suggestions, in reading order
 
 	HasMargin bool // focused document pane: render the trust signals
 	Status    string
@@ -88,7 +85,6 @@ type paneVM struct {
 	Librarian   *librarianPaneVM // the librarian pane's transcript + ask form (kind "a" only)
 	Floor       *floorVM         // the universe pane's cards or map (the floor only)
 	Activity    *pulseVM         // the activity pane's list (kind "v" only)
-	Presence    *presenceVM      // who is here, on the focused activity pane; nil = no list
 	ReaderURL   string           // header/margin affordance: open this pane in the reader overlay (R4)
 	GraphURL    string           // margin affordance: open this doc's graph overlay (empty ⇒ no references)
 	GraphDegree int              // reference edges the graph affordance advertises
@@ -96,7 +92,7 @@ type paneVM struct {
 	EditURL     string           // margin affordance: edit this doc (Phase 3); only when authed
 	NewURL      string           // margin affordance: create a doc in this folder (Phase 3); only when authed
 	AppendURL   string           // margin affordance: append to this doc (Phase 3); only when authed
-	Backlinks   []backlinkVM     // "referenced by" — the observed-links map
+	Backlinks   []previewLinkVM  // "referenced by" — the observed-links map
 
 	// The pane head shows status and a link to the full catalog record.
 	MetaURL    string
@@ -138,7 +134,10 @@ func (h *ReadingHandler) presentFloorError(c *echo.Context, err error, addr pane
 
 // Trail renders the canvas for the trail encoded at /t/*.
 func (h *ReadingHandler) Trail(c *echo.Context) error {
-	t, err := parseTrail(c.Param("*"), c.QueryParam("focus"), c.QueryParam("reader"))
+	// Echo's wildcard can be raw or decoded depending on other escapes
+	// in the request. Always split the escaped trail before decoding.
+	rest := strings.TrimPrefix(c.Request().URL.EscapedPath(), "/t/")
+	t, err := parseTrail(rest, c.QueryParam("focus"), c.QueryParam("reader"))
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "This trail link is malformed; something on the way here may have rewritten it.")
 	}
@@ -238,34 +237,21 @@ func (h *ReadingHandler) Trail(c *echo.Context) error {
 	showPresence(c, h.spatial.presence, &vm.Panes[t.Focus])
 
 	numberPanes(vm.Panes)
+	h.librarian.setContext(vm.Panes, t)
 
 	focusedPane := vm.Panes[t.Focus]
 	vm.Title = focusedPane.Title
 	vm.World, vm.Place = focusedPane.World, focusedPane.Label
 
-	// The world-map overlay is available whenever the focus sits in a world (a
-	// doc, listing, tag, or world-map pane) — the bare universe floor has none.
-	if fw := t.Panes[t.Focus].World; fw != "" {
-		vm.MapHas = true
-		vm.MapWorld = fw
-		vm.MapWorldPath = url.PathEscape(fw)
-	}
-
-	// The dock is built after the pane loop so the focused doc's links are
-	// already observed (RecordLinks ran during render), giving the walk/jump
-	// connectors and "from here →" chips a graph to read.
-	vm.Dock = h.buildDock(ctx, t)
+	vm.Dock = h.buildDock(ctx, t, vm.Panes)
 
 	// The graph overlay and the affordances that summon it settle here, after
 	// the pane loop: every pane's links are observed, so a backlink from a pane
 	// rendered later still counts.
 	h.settleOverlays(ctx, &vm, t)
 
-	// The reader overlay reuses the addressed pane's already-fetched document —
-	// no extra world read (the overlay is pure presentation), and focus is
-	// untouched so the canvas behind is unchanged. Body links persist the
-	// overlay (reader=true); ✕/backdrop/Esc close to trailURL(t), which keeps
-	// the original focus.
+	// Reader reuses the pane's document without another world read.
+	// Body links keep Reader open. Back to trail keeps the original focus.
 	if t.Reader >= 0 && haveReaderDoc {
 		rp := h.paneView(ctx, &paneRequest{
 			trail: t, index: t.Reader, addr: readerAddr, authed: authed,
@@ -286,7 +272,6 @@ func (h *ReadingHandler) Trail(c *echo.Context) error {
 			overlay: overlayMeta,
 		})
 		if mp.HasMargin {
-			mp.MetaOpen = true // the fold arrives expanded — this overlay IS the ask
 			vm.MetaPane = &mp
 			vm.CloseURL = trailURL(t)
 		}
@@ -317,8 +302,9 @@ func (h *ReadingHandler) settleOverlays(ctx context.Context, vm *canvasVM, t tra
 		fp.GraphDegree = vm.Graph.Degree
 		fp.GraphURL = graphURL
 	}
-	if vm.MapHas {
-		vm.OverlayMapURL = "/w/" + vm.MapWorldPath + "/u"
+	vm.MapWorld = t.Panes[t.Focus].World
+	if vm.MapWorld != "" {
+		vm.OverlayMapURL = worldMapRoute(vm.MapWorld)
 	}
 }
 
@@ -391,9 +377,8 @@ func (h *ReadingHandler) headAffordances(vm *paneVM, req *paneRequest) {
 	if domain.IsListingPath(addr.Value) {
 		return
 	}
-	// In the pane-scroll room the margin is summoned, not docked: the head
-	// offers "meta" beside "reader", the record opens as an overlay, and the
-	// status chip keeps the room's one at-rest trust signal visible.
+	// Details opens the catalog record in an overlay. Keep its status in
+	// sight while the reader is in the document.
 	if h.chrome.paneScroll {
 		vm.MetaURL = trailMetaURL(t, i)
 		vm.HeadStatus = req.doc.Status
@@ -429,14 +414,19 @@ func (h *ReadingHandler) paneView(ctx context.Context, req *paneRequest) paneVM 
 		h.headAffordances(&vm, req)
 	}
 	if mode == "spine" {
-		// No body is rendered: a spine carries its outline, not its content.
+		if addr.Kind == paneDoc && domain.IsListingPath(addr.Value) {
+			vm.Title = docName(addr)
+		}
 		vm.Spine = docSpine(addr, doc)
 		return vm
 	}
 
-	content, edges := rewriteLinks(doc.HTML, addr.World, doc.Path)
+	content, links := rewriteDocumentLinks(doc.HTML, addr.World, doc.Path)
 	if isEdgeSource(overlay, addr, doc.Path) {
-		h.reading.RecordLinks(addr.World, doc.Path, edges)
+		h.reading.RecordLinks(addr.World, doc.Path, links.order)
+		if focused {
+			vm.links = links
+		}
 	}
 	if addr.Kind == paneTag {
 		content = linkifyCatalogPaths(content, addr.World)
@@ -460,6 +450,7 @@ func (h *ReadingHandler) paneView(ctx context.Context, req *paneRequest) paneVM 
 	if (focused || overlay != "") && addr.Kind == paneDoc && !domain.IsListingPath(addr.Value) {
 		vm.HasMargin = true
 		vm.catalogRecord = recordFor(addr.World, doc)
+		vm.ShowTitle = overlay != ""
 		// Graph/map open non-prose panes, so they exit the overlay (plain
 		// trail URLs) even in reader mode; backlinks point at docs, so they
 		// persist the overlay like any other prose link.
@@ -476,16 +467,16 @@ func (h *ReadingHandler) paneView(ctx context.Context, req *paneRequest) paneVM 
 		// "map" opens the world-map overlay (ADR 0006 §5); the href is the /u
 		// permalink so it degrades to the standalone map page without JS. The
 		// map is no longer docked as a trail pane.
-		vm.MapURL = "/w/" + url.PathEscape(addr.World) + "/u"
+		vm.MapURL = worldMapRoute(addr.World)
 		// Edit leaves the canvas into the dedicated editor page (a focused-pane
 		// mode, not a trail chunk); only behind the turnstile. The affordances
 		// carry the trail as return context so save/cancel land back here
 		// instead of stranding the reader on the standalone document page.
 		if req.authed {
 			ret := editReturnQuery(trailState, paneIndex)
-			vm.EditURL = "/w/" + url.PathEscape(addr.World) + "/edit" + addr.Value + "?" + ret
+			vm.EditURL = documentRoute(addr.World, "edit", addr.Value) + "?" + ret
 			vm.NewURL = "/w/" + url.PathEscape(addr.World) + "/new?dir=" + url.QueryEscape(dirOf(addr.Value)) + "&" + ret
-			vm.AppendURL = "/w/" + url.PathEscape(addr.World) + "/append" + addr.Value + "?" + ret
+			vm.AppendURL = documentRoute(addr.World, "append", addr.Value) + "?" + ret
 		}
 		vm.Backlinks = backlinkLinks(h.reading.Backlinks(ctx, addr.World, addr.Value), func(r domain.Ref) string {
 			next := trailAfterClick(trailState, paneIndex, paneAddr{Kind: paneDoc, World: r.World, Value: r.Path})
@@ -503,9 +494,5 @@ func paneFallbackTitle(addr paneAddr) string {
 	if addr.Kind == paneTag {
 		return "Tagged: " + addr.Value
 	}
-	name := addr.Value[strings.LastIndex(addr.Value, "/")+1:]
-	if name == "" {
-		return addr.Value
-	}
-	return strings.TrimSuffix(name, ".md")
+	return docName(addr)
 }

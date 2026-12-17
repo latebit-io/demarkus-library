@@ -27,10 +27,10 @@ type run struct {
 	grace    time.Duration
 	cancel   context.CancelFunc // ends the run; set before the run is published
 
-	mu          sync.Mutex
-	steps       []domain.LibrarianStep
-	sources     []domain.LibrarianSource
-	sentSources int // sources already published
+	mu      sync.Mutex
+	steps   []domain.LibrarianStep
+	results map[string][]domain.Ref // tool call ID → addresses awaiting ToolEnd
+	sources []domain.LibrarianSource
 
 	// log holds every published event but tokens; message is the message
 	// streaming now, and messages counts completed ones so a subscription
@@ -39,6 +39,7 @@ type run struct {
 	message  strings.Builder
 	messages int
 	done     bool
+	stopped  bool
 	changed  chan struct{} // closed and replaced on every change
 	attached int           // live subscriptions
 	abandon  *time.Timer   // the grace countdown while nobody is attached
@@ -61,13 +62,14 @@ func runFrom(ctx context.Context) *run {
 	return r
 }
 
-// trace records step and publishes it.
-func (r *run) trace(step domain.LibrarianStep) {
+// trace publishes step and returns its one-based place in this exchange.
+func (r *run) trace(step domain.LibrarianStep) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.steps = append(r.steps, step)
-	r.log = append(r.log, domain.LibrarianEvent{Kind: domain.LibrarianTrace, Text: step.Text, Ref: step.Ref})
+	r.log = append(r.log, step.TraceEvent())
 	r.changedLocked()
+	return len(r.steps)
 }
 
 // notice traces a line of plain text, one that names no document.
@@ -87,13 +89,26 @@ func (r *run) addSource(src domain.LibrarianSource) {
 	r.sources = append(r.sources, src)
 }
 
-// unsentSources returns the sources recorded since the last call.
-func (r *run) unsentSources() []domain.LibrarianSource {
+// Sources are unique per document, but only a matching ToolEnd confirms
+// the particular section this step asked for. Parallel calls can finish
+// in either order, even when they share a source.
+func (r *run) confirmOpen(at int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	fresh := r.sources[r.sentSources:]
-	r.sentSources = len(r.sources)
-	return fresh
+	if at < 1 || at > len(r.steps) {
+		return
+	}
+	step := &r.steps[at-1]
+	for _, src := range r.sources {
+		if src.Ref == step.Ref {
+			step.Visit.Read = true
+			r.log = append(r.log, domain.LibrarianEvent{
+				Kind: domain.LibrarianSourceOpened, Text: src.Title, Ref: src.Ref, ReadStep: at,
+			})
+			r.changedLocked()
+			return
+		}
+	}
 }
 
 // exchange is the run as the transcript keeps it, owning its own slices.
@@ -152,10 +167,11 @@ func (r *run) lastAnswer() string {
 }
 
 // finish marks the run done: subscriptions deliver LibrarianDone and close.
-func (r *run) finish() {
+func (r *run) finish(stopped bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.done = true
+	r.stopped = stopped
 	r.stopAbandonLocked()
 	r.changedLocked()
 }
@@ -197,10 +213,10 @@ func (r *run) subscribe(ctx context.Context) <-chan domain.LibrarianEvent {
 				offset = len(text)
 			}
 			done, changed := r.done, r.changed
-			r.mu.Unlock()
 			if done {
-				batch = append(batch, domain.LibrarianEvent{Kind: domain.LibrarianDone})
+				batch = append(batch, domain.LibrarianEvent{Kind: domain.LibrarianDone, Stopped: r.stopped})
 			}
+			r.mu.Unlock()
 			for _, ev := range batch {
 				select {
 				case out <- ev:
@@ -265,8 +281,11 @@ func (l *Librarian) translate(conv *conversation, current *run) {
 	defer current.cancel()
 	defer l.release(conv, current) // frees the slot should the loop ever exit early
 
+	var path retrievalPath
 	for ev := range conv.events {
 		switch e := ev.(type) {
+		case nibevent.TurnStart:
+			path.nextRound()
 		case nibevent.MessageStart:
 			current.completeMessage("") // whatever streamed before is over
 		case nibevent.MessageUpdate:
@@ -276,14 +295,9 @@ func (l *Librarian) translate(conv *conversation, current *run) {
 			// backpressure (nib's contract); consumers reconcile on this.
 			current.completeMessage(e.Message.Content)
 		case nibevent.ToolStart:
-			current.trace(l.describe(e.Name, e.Args))
+			path.start(current, e, l.describe(e.Name, e.Args))
 		case nibevent.ToolEnd:
-			if e.IsError {
-				current.notice("⚠ " + firstLine(e.Result))
-			}
-			for _, src := range current.unsentSources() {
-				current.publish(domain.LibrarianEvent{Kind: domain.LibrarianSourceOpened, Text: src.Title, Ref: src.Ref})
-			}
+			path.end(current, e)
 		case nibevent.MaxTurnsReached:
 			current.notice(fmt.Sprintf("stopped at the turn cap (%d turns) — answering with what I have", e.Turns))
 		case nibevent.Error:
@@ -317,7 +331,7 @@ func (l *Librarian) translate(conv *conversation, current *run) {
 				"prompt_tokens", e.Usage.PromptTokens, "completion_tokens", e.Usage.CompletionTokens,
 				"cached_tokens", e.Usage.CachedTokens, "cache_write_tokens", e.Usage.CacheWriteTokens,
 				"duration_ms", l.now().Sub(current.started).Milliseconds())
-			current.finish()
+			current.finish(outcome == outcomeStopped)
 			return
 		}
 	}

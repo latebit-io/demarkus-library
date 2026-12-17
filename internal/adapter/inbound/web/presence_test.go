@@ -103,13 +103,14 @@ func TestPresenceFragment(t *testing.T) {
 	}{
 		{"people", &fakePresence{people: people}, []string{
 			`<h2 class="pulse-head">Here lately</h2>`,
+			`<ul class="presence-list" data-count="2">`,
 			`<time datetime="2026-11-19T12:36:00Z">12:36 UTC</time>`,
 			`<span class="pulse-by person">ana@example.org</span>`,
 			`<span class="pulse-by agent" title="connected with">claude-code</span> <span class="pulse-by agent" title="connected with">demarkus-library</span>`,
 			`<span class="pulse-by person">&lt;b&gt;@example.org</span>`,
 		}},
-		{"no one", &fakePresence{}, []string{`<li class="pulse-quiet">No one seen lately</li>`}},
-		{"failed", &fakePresence{err: errors.New("broker down")}, []string{unavailable}},
+		{"no one", &fakePresence{}, []string{`data-count="0"`, `<li class="pulse-quiet">No one seen lately</li>`}},
+		{"failed", &fakePresence{err: errors.New("broker down")}, []string{`data-count=""`, unavailable}},
 		// Pinned: a refusal of this one tool must not send the reader to sign in.
 		{"refused", &fakePresence{err: domain.ErrUnauthorized}, []string{unavailable}},
 	}

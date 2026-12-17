@@ -24,10 +24,19 @@ func TestBrowserPresenceRefreshesOnReturn(t *testing.T) {
 	})()`
 	b.navigate(t, srv.URL+"/t/u")
 	b.waitFor(t, listed)
+	b.waitFor(t, `!document.querySelector(".pulse-list, .pulse-tools") &&
+		document.querySelector(".floor-bar .pulse-total").textContent === "1" &&
+		!document.querySelector(".presence").offsetWidth`)
+	b.eval(t, `document.querySelector(".floor-bar .pulse-people").click()`)
+	b.waitFor(t, `document.querySelector("#activity-people:popover-open .presence").offsetWidth`)
+	b.key(t, "Escape")
+	b.waitFor(t, `!document.querySelector("#activity-people:popover-open")`)
 
 	b.eval(t, `window.kept = true; document.querySelector('a.nav-activity').click()`)
 	b.waitFor(t, `document.querySelector('.pane.focused').dataset.kind === 'v'`)
 	b.waitFor(t, listed)
+	b.waitFor(t, `document.querySelector(".pulse-heading .pulse-people") &&
+		document.querySelectorAll("#activity-people").length === 1`)
 	if b.eval(t, `window.kept`) != true {
 		t.Error("opening the activity pane reloaded the page")
 	}

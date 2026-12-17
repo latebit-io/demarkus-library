@@ -1,0 +1,55 @@
+{{/* A bounded catalog, loaded once on first expansion. Section buttons,
+     title filtering and paging all operate on this same set of links. */}}
+{{define "world-contents"}}<div class="world-contents">
+  {{- if .Documents }}
+  {{- if or .Sections .Connections }}
+  <div class="world-groups">
+    {{- if .Sections }}
+    <h3>Sections</h3>
+    <div class="world-group-list" role="group" aria-label="Filter by section">
+      <button type="button" data-section="" data-open="{{.URL}}" aria-pressed="true"><span>All</span><span>{{len .Documents}}</span></button>
+      {{- range .Sections }}
+      <button type="button" data-section="{{.Key}}" data-open="{{.URL}}" aria-pressed="false"><span>{{.Label}}</span><span>{{.Count}}</span></button>
+      {{- end }}
+    </div>
+    {{- end }}
+    {{- with .Connections }}
+    <h3>Linked worlds</h3>
+    <div class="world-neighbours">
+      {{- range . }}<a href="{{.URL}}" title="{{.Hint}}">{{.Label}} <span aria-hidden="true">→</span></a>{{end}}
+    </div>
+    {{- end }}
+  </div>
+  {{- end }}
+  <div class="world-reading">
+    <div class="world-tools">
+      <h3>Documents</h3>
+      <label class="world-find">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+        <input type="search" placeholder="Filter documents" aria-label="Filter these documents by title, path or status" autocomplete="off">
+      </label>
+    </div>
+    <ol class="world-results">
+      {{- range .Documents }}
+      <li class="world-result" data-group="{{.Section}}" hidden>
+        {{template "preview-link" .Link}}
+        {{- if .Status }}<span class="world-status" data-status="{{.Status}}">{{.Status}}</span>{{end}}
+        <span class="world-path" title="{{.Path}}">{{.Path}}</span>
+      </li>
+      {{- end }}
+    </ol>
+    <p class="world-no-match" role="status" hidden>No matching documents. <button type="button">Clear filters</button></p>
+    <div class="world-pages">
+      <span role="status"></span>
+      <button type="button" class="world-prev" aria-label="Previous documents"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12H4m7 7-7-7 7-7"/></svg></button>
+      <button type="button" class="world-next" aria-label="Next documents"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></button>
+    </div>
+  </div>
+  {{- else }}<p class="world-no-match">There are no documents in this catalog.</p>{{end}}
+  <div class="world-bottom">
+    {{- with .Sample }}<span>{{.}}</span>{{end}}
+    {{- if .IndexURL }}<a href="{{.IndexURL}}">Index</a>{{end}}
+    <a href="{{.MapURL}}" class="map-open" data-map-world="{{.World}}" hx-boost="false" aria-haspopup="dialog">World map</a>
+    <a href="{{.URL}}" class="world-browse">Browse all →</a>
+  </div>
+</div>{{end}}

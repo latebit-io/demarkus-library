@@ -46,16 +46,18 @@ func (t *lookupTool) step(args string) domain.LibrarianStep {
 		return domain.LibrarianStep{}
 	}
 	text := "looked up"
+	subject := in.Query
 	if in.Query != "" {
 		text += fmt.Sprintf(" %q", in.Query)
 	}
 	if in.Tag != "" {
 		text += " tagged #" + in.Tag
+		subject = strings.TrimSpace(subject + " #" + cleanTag(in.Tag))
 	}
 	if in.FullText {
 		text += " in section text"
 	}
-	return domain.LibrarianStep{Text: text + inWorld(in.World)}
+	return domain.LibrarianStep{Text: text + inWorld(in.World), Visit: domain.LibrarianVisit{Subject: subject}}
 }
 
 func (t *lookupTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.ToolResult {
@@ -81,7 +83,7 @@ func (t *lookupTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.To
 	if in.FullText && !result.BodyMatched {
 		b.WriteString("Section-text search is not available here; these are tag and title matches. Do not retry full_text in this world.\n")
 	}
-	writeHits(&b, result.Hits)
+	returned(ctx, call.ID, writeHits(&b, result.Hits))
 	if partial != nil {
 		fmt.Fprintf(&b, "%s.\n", partial.Error())
 	}
@@ -93,9 +95,11 @@ func (t *lookupTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.To
 
 // writeHits lists catalog rows for the model, one per line: address (with the
 // matching section when there is one), title, status, tags, then any snippet.
-func writeHits(b *strings.Builder, hits []domain.CatalogHit) {
+func writeHits(b *strings.Builder, hits []domain.CatalogHit) []domain.Ref {
+	refs := make([]domain.Ref, len(hits))
 	for i := range hits {
 		hit := &hits[i]
+		refs[i] = hit.Ref
 		fmt.Fprintf(b, "mark://%s%s", hit.World, hit.Path)
 		if hit.Anchor != "" {
 			b.WriteString("#" + hit.Anchor)
@@ -112,6 +116,7 @@ func writeHits(b *strings.Builder, hits []domain.CatalogHit) {
 			fmt.Fprintf(b, "  %q\n", hit.Snippet)
 		}
 	}
+	return refs
 }
 
 // cleanTag tolerates a model writing the tag as #tag.

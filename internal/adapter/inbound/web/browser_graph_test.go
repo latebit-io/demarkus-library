@@ -65,7 +65,8 @@ func TestBrowserGraphFitsWideLabels(t *testing.T) {
 
 func TestBrowserGraphWorkspaceLifecycle(t *testing.T) {
 	b := graphBrowser(t)
-	b.eval(t, `document.querySelector('.nav-key.graph-open').focus()`)
+	b.eval(t, `document.querySelector(".doc-body").innerHTML = '<h2 id="graph-overlay">Graph overlay</h2><h2 id="map-overlay">Map overlay</h2>';
+		document.querySelector('.nav-key.graph-open').focus()`)
 	b.key(t, "g")
 	if b.eval(t, `(() => {
 		const r = document.querySelector('#graph-overlay .graph-panel').getBoundingClientRect();
@@ -88,8 +89,8 @@ func TestBrowserGraphWorkspaceLifecycle(t *testing.T) {
 	}
 	b.key(t, "g")
 	b.key(t, "m")
-	b.waitFor(t, `document.querySelector('#map-canvas svg') && !document.querySelector('#map-overlay')._loading`)
-	if b.eval(t, `document.querySelector('#graph-overlay').hidden && document.querySelector('main').inert`) != true {
+	b.waitFor(t, `document.querySelector('#map-canvas svg') && !document.querySelector('.graph-backdrop#map-overlay')._loading`)
+	if b.eval(t, `document.querySelector('.graph-backdrop#graph-overlay').hidden && document.querySelector('main').inert`) != true {
 		t.Fatal("switching graphs left two workspaces active")
 	}
 	b.key(t, "+")
@@ -107,7 +108,7 @@ func TestBrowserGraphWorkspaceLifecycle(t *testing.T) {
 	}
 	b.eval(t, `document.querySelector('#map-overlay .map-filter').focus()`)
 	b.key(t, "Escape")
-	if b.eval(t, `!document.querySelector('#map-overlay').hidden && !document.querySelector('#map-overlay .map-filter').value`) != true {
+	if b.eval(t, `!document.querySelector('.graph-backdrop#map-overlay').hidden && !document.querySelector('#map-overlay .map-filter').value`) != true {
 		t.Fatal("filter Escape should clear the query before closing")
 	}
 	b.key(t, "Escape")

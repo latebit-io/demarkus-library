@@ -437,12 +437,16 @@ func TestStop_EndsRunAndKeepsStoppedExchange(t *testing.T) {
 	for _, ev := range evs {
 		stoppedTrace = stoppedTrace || (ev.Kind == domain.LibrarianTrace && ev.Text == "stopped at your request")
 	}
-	if !stoppedTrace || evs[len(evs)-1].Kind != domain.LibrarianDone {
+	if last := evs[len(evs)-1]; !stoppedTrace || last.Kind != domain.LibrarianDone || !last.Stopped {
 		t.Errorf("events = %+v; want the stop narrated, then done", evs)
 	}
 	hist := l.History("conv-1")
 	if len(hist) != 1 || !hist[0].Stopped || hist[0].Question != "a long question" || hist[0].Answer != "half " {
 		t.Errorf("History = %+v; want one stopped exchange keeping what had streamed", hist)
+	}
+	replayed := collect(t, replay(hist[0]))
+	if last := replayed[len(replayed)-1]; last.Kind != domain.LibrarianDone || !last.Stopped {
+		t.Errorf("replay lost the stop: %+v", last)
 	}
 	l.Stop("conv-1") // idle: a no-op, not a panic
 	l.Stop("nobody")

@@ -16,51 +16,50 @@ func pulseOf(op, world, path string, version int) domain.Pulse {
 		Agent: "claude-code", User: "ana@example.org"}
 }
 
-var floorTrail = trail{Panes: []paneAddr{{Kind: paneFloor}}, Reader: -1, Meta: -1}
+var activityTrail = trail{Panes: []paneAddr{{Kind: paneActivity}}, Reader: -1, Meta: -1}
 
-// The focused floor lists the reader's pulse, its links continuing the trail,
+// The focused activity pane lists the reader's pulse, its links continuing the trail,
 // and connects the stream that keeps it current.
-func TestFloorListsThePulse(t *testing.T) {
+func TestActivityListsThePulse(t *testing.T) {
 	live := &fakeWatcher{pulses: [][]domain.Pulse{{
 		pulseOf(domain.OpPublish, "team-a", "/plans/q4.md", 3),
 		pulseOf(domain.OpArchive, "team-a", "/old.md", 0),
 	}}}
-	body := get(roomApp(t, pulseRoom(live)), "/t/u").Body.String()
+	body := get(roomApp(t, pulseRoom(live)), "/t/v").Body.String()
 	for _, want := range []string{
 		`<section class="pulse" aria-label="Recent activity" hx-sse:connect=`,
 		`<h2 class="pulse-head">Recent activity</h2>`,
-		`<time datetime="2026-10-30T12:36:00Z">Oct 30 12:36 UTC</time>`,
-		`<a href="/t/u/~/team-a/d/plans/q4.md">/plans/q4.md</a>`,
-		`<span class="pulse-what">published · edition 3</span>`,
-		`<span class="pulse-by person" title="written by">ana@example.org</span>`,
-		`<span class="pulse-by agent" title="written with">claude-code</span>`,
-		`<span class="pulse-gone">/old.md</span>`, // an archived document has nothing to open
+		`data-activity-by="person"`, `data-activity-by="agent"`,
+		`Friday, 30 October 2026 <span>UTC</span>`,
+		`<time datetime="2026-10-30T12:36:00Z" title="2026-10-30T12:36:00Z">12:36</time>`,
+		`href="/t/v/~/team-a/d/plans/q4.md"`, `>Q4</a>`,
+		`<span class="pulse-what">Published <a href="/t/v/~/team-a/d/plans/q4.md/v3"`,
+		`<bdi>ana<wbr>@example.org</bdi>`, `<bdi>claude-code</bdi>`,
+		`<span class="pulse-gone" title="/old.md">Old</span>`,
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("floor missing %q", want)
+			t.Errorf("activity missing %q", want)
 		}
 	}
-	if got, want := streamURL(body), livePulseURL(floorTrail, 0); got != want {
+	if strings.Contains(body, `href="/t/v/~/team-a/d/old.md`) {
+		t.Error("activity links to an archive")
+	}
+	if got, want := streamURL(body), livePulseURL(activityTrail, 0); got != want {
 		t.Errorf("stream = %q, want %q", got, want)
 	}
 }
 
-// Only a focused floor with a change feed carries the pulse.
-func TestFloorPulseNeedsFocusAndAFeed(t *testing.T) {
-	svc := &fakeReading{floor: testFloor(), doc: domain.Document{Title: "Doc", Path: "/x.md", HTML: "<p>x</p>"}}
-	live := &fakeWatcher{pulses: [][]domain.Pulse{{pulseOf(domain.OpPublish, "team-a", "/a.md", 1)}}}
-	tests := []struct {
-		name string
-		room Room
-		path string
-	}{
-		{"no change feed", NewRoom(svc, "soul.demarkus.io", "/index.md"), "/t/u"},
-		{"unfocused floor", NewRoom(svc, "soul.demarkus.io", "/index.md").WithLiveEditions(live), "/t/u/~/w.io/d/x.md"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if body := get(roomApp(t, tt.room), tt.path).Body.String(); strings.Contains(body, `class="pulse"`) {
-				t.Error("floor carries a pulse")
+// The universe has its own world data. It must not list edits or start
+// the Activity stream, even when it has focus or the feed fails.
+func TestUniverseSkipsActivity(t *testing.T) {
+	for _, url := range []string{"/t/u", "/t/u?view=map", "/t/u/~/w.io/d/x.md", "/t/w.io/d/x.md/~/u"} {
+		t.Run(url, func(t *testing.T) {
+			live := &fakeWatcher{pulses: [][]domain.Pulse{{pulseOf(domain.OpPublish, "team-a", "/a.md", 1)}}}
+			rec := get(roomApp(t, pulseRoom(live)), url)
+			body := rec.Body.String()
+			if rec.Code != http.StatusOK || live.pulseCalls != 0 || pulseStreamURL(body) != "" ||
+				strings.Contains(body, `aria-label="Recent activity"`) || strings.Contains(body, "All activity") {
+				t.Errorf("universe requested or rendered activity (status %d, reads %d)", rec.Code, live.pulseCalls)
 			}
 		})
 	}
@@ -68,31 +67,29 @@ func TestFloorPulseNeedsFocusAndAFeed(t *testing.T) {
 
 // A failed list says so and still mounts the stream, whose retry swaps the
 // list in.
-func TestFloorPulseOnAFailedList(t *testing.T) {
-	body := get(roomApp(t, pulseRoom(&fakeWatcher{pulseFails: 1})), "/t/u").Body.String()
+func TestActivityPulseOnAFailedList(t *testing.T) {
+	body := get(roomApp(t, pulseRoom(&fakeWatcher{pulseFails: 1})), "/t/v").Body.String()
 	for _, want := range []string{
 		`<li class="pulse-quiet">Recent activity is unavailable right now</li>`,
 		`hx-sse:connect="`,
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("floor missing %q", want)
+			t.Errorf("activity missing %q", want)
 		}
 	}
-	if strings.Contains(body, "Nothing written") {
+	if strings.Contains(body, "No recent changes") {
 		t.Error("a failed list reads as a quiet room")
 	}
 }
 
-// A refused list refuses the floor, so the reader signs in again rather than
-// reading a floor that lost its pulse.
-func TestFloorPulseRefusedRefusesTheFloor(t *testing.T) {
+// A refused activity list must not prevent browsing the universe.
+func TestUniverseIgnoresRefusedActivity(t *testing.T) {
 	rec := get(roomApp(t, pulseRoom(&fakeWatcher{pulseErr: domain.ErrUnauthorized})), "/t/u")
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `class="worlds"`) {
+		t.Errorf("status = %d, want the world cards", rec.Code)
 	}
 }
 
-// pulseRoom is a room over the floor whose change feed is live.
 func pulseRoom(live *fakeWatcher) Room {
 	svc := &fakeReading{floor: testFloor(), doc: domain.Document{Title: "Doc", Path: "/x.md", HTML: "<p>x</p>"}}
 	return NewRoom(svc, "soul.demarkus.io", "/index.md").WithLiveEditions(live)
@@ -121,7 +118,7 @@ func TestLivePulseStream(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			live := &fakeWatcher{pulses: tt.pulses, pulseErr: tt.err, pulseFails: tt.fails, pulseSignals: tt.signals}
-			rec := get(roomApp(t, pulseRoom(live)), livePulseURL(floorTrail, 0))
+			rec := get(roomApp(t, pulseRoom(live)), livePulseURL(activityTrail, 0))
 			body := rec.Body.String()
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d: %s", rec.Code, body)
@@ -136,20 +133,21 @@ func TestLivePulseStream(t *testing.T) {
 	}
 }
 
-// The stream serves the floor and the activity pane, and refuses the rest.
+// The stream serves only the focused activity pane.
 func TestLivePulseTargets(t *testing.T) {
 	t.Parallel()
 	live := pulseRoom(&fakeWatcher{})
-	activity := trail{Panes: []paneAddr{{Kind: paneActivity}}, Reader: -1, Meta: -1}
+	floor := trail{Panes: []paneAddr{{Kind: paneFloor}}, Reader: -1, Meta: -1}
 	tests := []struct {
 		name   string
 		room   Room
 		target string
 		want   int
 	}{
-		{"the activity pane", live, livePulseURL(activity, 0), http.StatusOK},
-		{"no change feed", NewRoom(&fakeReading{}, "soul.demarkus.io", "/index.md"), livePulseURL(floorTrail, 0), http.StatusNotFound},
-		{"not the floor", live, LivePulsePath + "?trail=w.io%2Fd%2Fx.md&idx=0", http.StatusBadRequest},
+		{"the activity pane", live, livePulseURL(activityTrail, 0), http.StatusOK},
+		{"the universe", live, livePulseURL(floor, 0), http.StatusBadRequest},
+		{"no change feed", NewRoom(&fakeReading{}, "soul.demarkus.io", "/index.md"), livePulseURL(activityTrail, 0), http.StatusNotFound},
+		{"a document", live, LivePulsePath + "?trail=w.io%2Fd%2Fx.md&idx=0", http.StatusBadRequest},
 		{"junk trail", live, LivePulsePath + "?trail=%2F%2F&idx=0", http.StatusBadRequest},
 	}
 	for _, tt := range tests {
@@ -161,21 +159,24 @@ func TestLivePulseTargets(t *testing.T) {
 	}
 }
 
-func TestPulseWhat(t *testing.T) {
+func TestActivityEditionLinks(t *testing.T) {
 	tests := []struct {
-		name   string
-		change domain.Change
-		want   string
+		op      string
+		version int
+		action  string
+		edition string
 	}{
-		{"publish", domain.Change{Op: domain.OpPublish, Version: 3}, "published · edition 3"},
-		{"append", domain.Change{Op: domain.OpAppend, Version: 4}, "appended · edition 4"},
-		{"archive drops the edition", domain.Change{Op: domain.OpArchive, Version: 5}, "archived"},
-		{"unknown op", domain.Change{Op: "rename"}, "written"},
+		{domain.OpPublish, 3, "Published", "/t/v/~/team-a/d/a.md/v3"},
+		{domain.OpAppend, 4, "Appended", "/t/v/~/team-a/d/a.md/v4"},
+		{domain.OpArchive, 5, "Archived", ""},
+		{"rename", 0, "Written", ""},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := pulseWhat(tt.change); got != tt.want {
-				t.Errorf("pulseWhat(%+v) = %q, want %q", tt.change, got, tt.want)
+		t.Run(tt.op, func(t *testing.T) {
+			p := pulseOf(tt.op, "team-a", "/a.md", tt.version)
+			got := pulseList([]domain.Pulse{p}, nil, activityTrail, 0).Days[0].Items[0]
+			if got.Action != tt.action || got.EditionURL != tt.edition || (got.Link == nil) != (tt.op == domain.OpArchive) {
+				t.Errorf("entry = %+v, want %q with edition %q", got, tt.action, tt.edition)
 			}
 		})
 	}
@@ -187,7 +188,7 @@ func TestLivePulseSettlesBetweenLists(t *testing.T) {
 	t.Parallel()
 	live := &fakeWatcher{pulses: [][]domain.Pulse{{pulseOf(domain.OpPublish, "team-a", "/a.md", 1)}}, pulseSignals: 1}
 	start := time.Now()
-	get(roomApp(t, pulseRoom(live)), livePulseURL(floorTrail, 0))
+	get(roomApp(t, pulseRoom(live)), livePulseURL(activityTrail, 0))
 	if elapsed := time.Since(start); elapsed < pulseSettle {
 		t.Errorf("stream ended %v after a list, want at least %v", elapsed, pulseSettle)
 	}

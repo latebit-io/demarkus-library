@@ -35,6 +35,8 @@ const (
 // librarianRegions places the stream's events in the librarian's exchange block.
 var librarianRegions = sseRegions{
 	"trace":    {"find .ask-trace", "beforeend"},
+	"read":     {"find .ask-sources", "beforeend"},
+	"reread":   {"find .ask-sources", "innerHTML"},
 	"retrace":  {"find .ask-trace", "innerHTML"},
 	"rendered": {"find .ask-answer", "innerHTML"},
 	"steps":    {"find .ask-steps", "outerHTML"},
@@ -95,12 +97,13 @@ func (h *LibrarianHandler) LibrarianStream(c *echo.Context) error {
 		events, refusal := h.askEvents(c, token, pa, state)
 		if refusal != "" {
 			// SSE shape even so: the EventSource gets its close signal.
-			out.send("trace", traceNote(refusal))
-			settle(out)
+			out.send("steps", "")
+			settle(out, fragment(c, "librarian-notice", refusal))
 			return nil
 		}
 		if state == askAttach {
-			out.send("retrace", "") // the attachment replays every step; clear the shown ones
+			out.send("retrace", "") // the attachment replays every step and read
+			out.send("reread", "")
 		}
 		h.streamAnswer(c, pa.t, events, out)
 		if out.ctx.Err() == nil {
@@ -136,7 +139,7 @@ func streamSoak(slow int, out *sseWriter) {
 		}
 	}
 	out.send("rendered", "<p>"+html.EscapeString(fmt.Sprintf("soak survived %ds — stream outlived the handler timeout", slow))+"</p>")
-	settle(out)
+	settle(out, "")
 }
 
 // askEvents subscribes the stream to its ask: the first stream starts the
@@ -171,13 +174,16 @@ func (h *LibrarianHandler) askEvents(c *echo.Context, token string, pa pendingAs
 // continue the pane's trail. The subscription closes when the run is done or
 // the reader's connection drops; the run itself carries on without it.
 func (h *LibrarianHandler) streamAnswer(c *echo.Context, t trail, events <-chan domain.LibrarianEvent, out *sseWriter) {
-	var steps []librarianStepVM
+	var exchange librarianExchangeVM
+	var answered, stopped bool
 	var sources []librarianSourceVM
+	seen := make(map[string]bool)
 	var cited []domain.Ref      // what the latest render cited; the final message's list wins
 	var pending strings.Builder // the message in progress, not yet rendered in full
 	var rendered time.Time
 	render := func(markdown string) {
 		answer, refs := h.renderAnswer(markdown, t, t.Focus)
+		answered = markdown != ""
 		cited = refs
 		out.send("rendered", string(answer))
 		rendered = time.Now()
@@ -195,16 +201,28 @@ func (h *LibrarianHandler) streamAnswer(c *echo.Context, t trail, events <-chan 
 			pending.Reset()
 			render(ev.Text)
 		case domain.LibrarianTrace:
-			step := stepVM(domain.LibrarianStep{Text: ev.Text, Ref: ev.Ref}, t, t.Focus)
-			steps = append(steps, step)
+			step := stepVM(ev.TraceStep(), t, t.Focus)
+			exchange.Steps = append(exchange.Steps, step)
 			out.send("trace", fragment(c, "librarian-step", step))
 		case domain.LibrarianSourceOpened:
-			sources = append(sources, sourceVM(domain.LibrarianSource{Ref: ev.Ref, Title: ev.Text}, t, t.Focus))
+			source := sourceVM(domain.LibrarianSource{Ref: ev.Ref, Title: ev.Text}, t, t.Focus)
+			if !seen[source.Key] {
+				seen[source.Key] = true
+				sources = append(sources, source)
+			}
+			if at := ev.ReadStep; at > 0 && at <= len(exchange.Steps) && exchange.Steps[at-1].Key == source.Key {
+				exchange.Steps[at-1].Visit.Read = true
+				source.ReadStep = at
+			}
+			out.send("read", fragment(c, "librarian-read", source))
 		case domain.LibrarianError:
 			c.Logger().Error("librarian run failed", "err", ev.Text)
 			step := librarianStepVM{Text: "⚠ the librarian hit an error mid-answer"}
-			steps = append(steps, step)
+			exchange.Steps = append(exchange.Steps, step)
 			out.send("trace", fragment(c, "librarian-step", step))
+			exchange.Notice = "The answer was interrupted. Try asking again."
+		case domain.LibrarianDone:
+			stopped = ev.Stopped
 		}
 	}
 	if out.ctx.Err() != nil {
@@ -213,26 +231,30 @@ func (h *LibrarianHandler) streamAnswer(c *echo.Context, t trail, events <-chan 
 	if pending.Len() > 0 {
 		render(pending.String()) // a stopped run ends mid-message
 	}
-	h.finish(c, out, steps, sourcesVM(sources, cited, t, t.Focus))
+	if stopped || exchange.Notice == "" {
+		exchange.Notice = answerNotice(answered, stopped)
+	}
+	exchange.Sources = sourcesVM(sources, cited, t, t.Focus)
+	h.finish(c, out, exchange)
 }
 
 // finish settles a live exchange into its final markup: steps collapse,
 // sources appear, the stream closes. The run recorded the exchange before it
 // ended, so a refilled stale slot's stream covers this answer too.
-func (h *LibrarianHandler) finish(c *echo.Context, out *sseWriter, steps []librarianStepVM, sources librarianSourcesVM) {
-	out.send("steps", fragment(c, "librarian-steps", steps))
-	out.send("sources", fragment(c, "librarian-sources", sources))
+func (h *LibrarianHandler) finish(c *echo.Context, out *sseWriter, exchange librarianExchangeVM) {
+	out.send("steps", fragment(c, "librarian-steps", exchange.Steps))
+	out.send("sources", fragment(c, "librarian-sources", exchange.Sources))
 	if url := h.staleSourcesURL(h.lib.History(conversationKey(c))); url != "" {
 		out.send("stale", fragment(c, "librarian-stale", url))
 	}
-	settle(out)
+	settle(out, fragment(c, "librarian-notice", exchange.Notice))
 }
 
 // settle ends a live exchange: the working line and stop button go, and done
 // closes the stream (hx-sse:close) so the client does not reconnect to an
 // answer it already has.
-func settle(out *sseWriter) {
-	out.send("settled", "")
+func settle(out *sseWriter, notice string) {
+	out.send("settled", notice)
 	out.finish()
 }
 

@@ -67,8 +67,6 @@ func trailizeNode(n *html.Node, t trail, paneIdx int, reader bool) {
 	}
 }
 
-// paneAddrFromRoute decodes an in-app /w/<world>/(d|tags)/<value> href into
-// a pane address, returning any #fragment separately.
 // anchorDocAddr is the in-app document or listing an anchor's /w/ href points
 // at; ok is false for any other link. Callers split documents from listings.
 func anchorDocAddr(n *html.Node) (paneAddr, bool) {
@@ -81,33 +79,22 @@ func anchorDocAddr(n *html.Node) (paneAddr, bool) {
 	return paneAddr{}, false
 }
 
+// A /w/ permalink uses the same escaped world, kind and value as a
+// trail chunk. Bare panes only exist on the trail.
 func paneAddrFromRoute(href string) (paneAddr, string, bool) {
 	u, err := url.Parse(href)
 	if err != nil || u.Scheme != "" || u.Host != "" {
 		return paneAddr{}, "", false
 	}
-	rest, ok := strings.CutPrefix(u.Path, "/w/")
+	rest, ok := strings.CutPrefix(u.EscapedPath(), "/w/")
 	if !ok {
 		return paneAddr{}, "", false
 	}
-	world, tail, ok := strings.Cut(rest, "/")
-	if !ok || world == "" {
+	addr, err := trailPath.parsePaneChunk(rest)
+	if err != nil || addr.World == "" {
 		return paneAddr{}, "", false
 	}
-	if dec, err := url.PathUnescape(world); err == nil {
-		world = dec
-	}
-	// Same per-kind value rules as the /t/ chunk parser — shared via
-	// paneAddrFromParts so the two decoders stay in lockstep.
-	kind, value, ok := strings.Cut(tail, "/")
-	if !ok {
-		return paneAddr{}, "", false
-	}
-	addr, ok := paneAddrFromParts(world, kind, value)
-	if !ok {
-		return paneAddr{}, "", false
-	}
-	return addr, u.Fragment, true
+	return addr, u.EscapedFragment(), true
 }
 
 // setClass appends a class to the element (post-sanitizer injection — this

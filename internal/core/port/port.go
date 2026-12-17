@@ -9,13 +9,9 @@ import (
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
 )
 
-// The inbound (driving) port is split into four concerns — Reader, GraphService,
-// MapService, Editor — and composed as ReadingService, the full surface the web
-// adapter drives. The concrete *service.ReadingService satisfies all four; a
-// narrower consumer (a preview-only handler, the Phase 4 librarian needing only
-// reads) can depend on just the slice it uses rather than the whole 20-method
-// surface. Catalog, the unrendered catalog reads, sits outside the composite:
-// the librarian and the palette's text search take it on its own.
+// The web adapter composes its inbound ports as ReadingService. Narrower
+// consumers take just the operations they use. The librarian and palette
+// use Catalog separately for unrendered catalog reads.
 //
 // Every context-taking method takes the request context (cancellation + the
 // logged-in reader's bearer in broker mode, Phase 1b/ADR 0004) and a world: the
@@ -136,11 +132,16 @@ type Editor interface {
 	Append(ctx context.Context, world, path, body string) (domain.Document, error)
 }
 
-// ReadingService is the full inbound surface the web adapter drives — the four
-// concerns composed. Driving adapters depend on this (or a narrower slice), not
-// on the concrete service.
+// ContributorReader checks retained editions only on request. Progress reports
+// how many of the available editions have been examined so far.
+type ContributorReader interface {
+	Contributors(ctx context.Context, ref domain.Ref, through int, progress func(int, int)) (domain.Contributions, error)
+}
+
+// ReadingService is the full inbound surface the web adapter drives.
 type ReadingService interface {
 	Reader
+	ContributorReader
 	GraphService
 	MapService
 	Editor
@@ -153,9 +154,8 @@ type DocumentWatcher interface {
 	WatchDocument(ctx context.Context, world, path string) <-chan struct{}
 }
 
-// Pulse is the floor's recent activity: the latest writes in the worlds the
-// reader may see, newest first, and a signal per write it records, meaning
-// "list again".
+// Pulse lists the latest writes in worlds the reader may see, newest first.
+// Each recorded write signals that the list may have changed.
 type Pulse interface {
 	Pulse(ctx context.Context) ([]domain.Pulse, error)
 	WatchPulse(ctx context.Context) <-chan struct{}

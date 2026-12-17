@@ -60,9 +60,8 @@ const (
 	// session-keyed state), so shared trails stay shareable without leaking
 	// chat: the recipient sees their own librarian.
 	paneLibrarian = "a"
-	// paneActivity is the recent-activity pane: the floor's pulse, summoned
-	// beside any pane. A single-segment chunk too, listing what the reader
-	// may see, so a shared trail shows each reader their own activity.
+	// Activity has no world in its address. A shared trail lists only
+	// changes visible to the reader opening it.
 	paneActivity = "v"
 )
 
@@ -86,15 +85,30 @@ type trail struct {
 
 var errBadTrail = errors.New("malformed trail")
 
-// parseTrail decodes the wildcard remainder of /t/* plus the focus query
-// param. Unknown kinds, empty chunks, or more than maxPanes panes are
-// errors — the server never mints such URLs, so they are hand-built and get
-// a 400, not a guess. An out-of-range focus is clamped: sharing a trail and
-// then archiving panes off it shouldn't 400 the link.
+// Forms and stream queries already encode their fields. During a rolling
+// upgrade old peers expect raw document paths there, except for separators.
+type trailFormat int
+
+const (
+	trailPath trailFormat = iota
+	trailField
+)
+
 func parseTrail(rest, focusParam, readerParam string) (trail, error) {
+	return trailPath.parse(rest, focusParam, readerParam)
+}
+
+func parseTrailField(value, focus string) (trail, error) {
+	if path, ok := strings.CutPrefix(value, "/t/"); ok {
+		return parseTrail(path, focus, "")
+	}
+	return trailField.parse(value, focus, "")
+}
+
+func (format trailFormat) parse(rest, focusParam, readerParam string) (trail, error) {
 	var t trail
 	for _, chunk := range trailChunks(rest) {
-		addr, err := parsePaneChunk(chunk)
+		addr, err := format.parsePaneChunk(chunk)
 		if err != nil {
 			return trail{}, err
 		}
@@ -168,7 +182,7 @@ func trailChunks(rest string) []string {
 
 // parsePaneChunk decodes one <world>/<kind>/<value> chunk, or the bare
 // "u" floor chunk.
-func parsePaneChunk(chunk string) (paneAddr, error) {
+func (format trailFormat) parsePaneChunk(chunk string) (paneAddr, error) {
 	if paneKinds[chunk].bare {
 		return paneAddr{Kind: chunk}, nil
 	}
@@ -176,92 +190,82 @@ func parsePaneChunk(chunk string) (paneAddr, error) {
 	if !ok || world == "" {
 		return paneAddr{}, errBadTrail
 	}
-	if dec, err := url.PathUnescape(world); err == nil {
-		world = dec
-	}
-	// The "/" after the kind must be present (real chunks are always
-	// "<kind>/<value>"); paneAddrFromParts owns the per-kind value rules.
-	kind, value, ok := strings.Cut(rest, "/")
+	kind, raw, ok := strings.Cut(rest, "/")
 	if !ok {
 		return paneAddr{}, errBadTrail
 	}
-	addr, ok := paneAddrFromParts(world, kind, value)
-	if !ok {
+	// The separators have been split off. Decode each field just once:
+	// %7E names a literal tilde, %257E names the three characters %7E.
+	world, err := url.PathUnescape(world)
+	if err != nil || strings.Contains(world, "/") {
 		return paneAddr{}, errBadTrail
 	}
-	if addr.Kind == paneDoc || addr.Kind == paneGraph {
-		addr.Value = mapTrailSegments(addr.Value, trailSegUnescape)
+	value, err := format.decodeValue(kind, raw)
+	if err != nil {
+		return paneAddr{}, errBadTrail
 	}
-	return addr, nil
-}
-
-// A document path segment spelled exactly like a separator rides the trail
-// as %7E escapes, so "/a/~~/b.md" round-trips; Echo hands them over raw.
-var (
-	trailSegEscape   = map[string]string{trailSep: "%7E", trailListingSep: "%7E%7E"}
-	trailSegUnescape = map[string]string{"%7E": trailSep, "%7E%7E": trailListingSep}
-)
-
-// mapTrailSegments replaces each path segment that is a key of m whole.
-func mapTrailSegments(docPath string, m map[string]string) string {
-	segs := strings.Split(docPath, "/")
-	for i, seg := range segs {
-		if out, ok := m[seg]; ok {
-			segs[i] = out
-		}
-	}
-	return strings.Join(segs, "/")
-}
-
-// paneAddrFromParts builds a pane address from an already-unescaped world, a
-// kind segment, and the raw value segment after it. This is the single
-// source of truth for what a doc vs tag chunk means, shared by both the
-// trail-chunk parser (/t/...) and the route decoder (/w/...) so the two
-// can't drift — they diverged once on the world-root listing, which is the
-// bug this consolidation removes. Returns false for an unknown kind or an
-// invalid tag.
-func paneAddrFromParts(world, kind, value string) (paneAddr, bool) {
 	switch kind {
 	case paneFloor:
-		// "<world>/u/" — a world map (the floor one zoom in). The world IS the
-		// address, so the value must be empty (spec: trailing slash, no value);
-		// a non-empty "<world>/u/junk" is malformed and rejected like any other
-		// bad chunk, not silently ignored. The bare "u" floor never reaches here
-		// (parsePaneChunk short-circuits it before any world split).
+		// A world map is addressed by its world alone.
 		if value != "" {
-			return paneAddr{}, false
+			return paneAddr{}, errBadTrail
 		}
-		return paneAddr{Kind: paneFloor, World: world}, true
+		return paneAddr{Kind: paneFloor, World: world}, nil
 	case paneDoc, paneGraph:
-		// An empty value is the world-root listing: "<world>/d/" means
-		// path "/" (the stacks), which the floor's world node and any link
-		// to a world root produce. Value carries the leading slash, "" → "/".
-		// Doc paths keep raw slashes (no %2F), so they are not unescaped. The
-		// graph pane shares the rule — its value is the same document path.
-		return paneAddr{Kind: kind, World: world, Value: "/" + value}, true
+		// An empty value names the world-root listing.
+		return paneAddr{Kind: kind, World: world, Value: "/" + value}, nil
 	case paneTag:
-		// A tag is a single, PathEscape'd, non-empty segment. Validate the
-		// DECODED value: a raw "foo%2Fbar" has no literal slash but unescapes
-		// to "foo/bar", which would break the single-segment invariant — so
-		// the empty/slash checks must run after unescaping.
-		if dec, err := url.PathUnescape(value); err == nil {
-			value = dec
-		}
+		// Even an escaped slash would turn a tag into multiple segments.
 		if value == "" || strings.Contains(value, "/") {
-			return paneAddr{}, false
+			return paneAddr{}, errBadTrail
 		}
-		return paneAddr{Kind: paneTag, World: world, Value: value}, true
+		return paneAddr{Kind: paneTag, World: world, Value: value}, nil
 	default:
-		return paneAddr{}, false
+		return paneAddr{}, errBadTrail
 	}
 }
 
-// trailBasePath encodes the pane path with no query params — the shared stem
-// of every trail URL, so the chunk encoding lives in exactly one place.
-func trailBasePath(t trail) string {
+// Form and query decoding already restored the literal percent signs in
+// document names. Only whole separator segments need a second pass.
+func (format trailFormat) decodeValue(kind, raw string) (string, error) {
+	if format == trailPath || (kind != paneDoc && kind != paneGraph) {
+		return url.PathUnescape(raw)
+	}
+	if !strings.Contains(raw, "%7E") {
+		return raw, nil
+	}
+	segments := strings.Split(raw, "/")
+	for i, segment := range segments {
+		switch segment {
+		case "%7E":
+			segments[i] = trailSep
+		case "%7E%7E":
+			segments[i] = trailListingSep
+		}
+	}
+	return strings.Join(segments, "/"), nil
+}
+
+// PathEscape leaves tildes alone. A whole segment named like a trail
+// separator needs escaping too, while slashes between segments stay raw.
+func trailSegment(segment string) string {
+	switch segment {
+	case trailSep:
+		return "%7E"
+	case trailListingSep:
+		return "%7E%7E"
+	default:
+		return url.PathEscape(segment)
+	}
+}
+
+func trailBasePath(t trail) string { return "/t/" + trailPath.encode(t) }
+
+// The public URL and the carried field share the same chunk boundaries.
+func (format trailFormat) encode(t trail) string {
 	chunks := make([]string, len(t.Panes))
 	for i, p := range t.Panes {
-		chunks[i] = paneChunk(p)
+		chunks[i] = format.paneChunk(p)
 		switch {
 		case i == len(t.Panes)-1:
 		case strings.HasSuffix(chunks[i], "/"):
@@ -270,7 +274,7 @@ func trailBasePath(t trail) string {
 			chunks[i] += "/" + trailSep
 		}
 	}
-	return "/t/" + strings.Join(chunks, "/")
+	return strings.Join(chunks, "/")
 }
 
 // trailURL encodes the trail back to its URL. focus is omitted when it is
@@ -326,9 +330,31 @@ func editReturnQuery(t trail, idx int) string {
 	return "trail=" + url.QueryEscape(trailRest(t)) + "&tpane=" + strconv.Itoa(idx)
 }
 
-// trailRest is the pane path as a /t/* remainder: how forms and streams carry
-// the trail they came from, for parseTrail to rebuild.
-func trailRest(t trail) string { return strings.TrimPrefix(trailBasePath(t), "/t/") }
+// A literal "%7E" or "%7E%7E" segment is ambiguous in the old field
+// format. Carry a full escaped path only for those previously unrepresentable
+// names. An older peer rejects the leading slash instead of reading a namesake.
+func trailRest(t trail) string {
+	for _, p := range t.Panes {
+		if (p.Kind == paneDoc || p.Kind == paneGraph) && strings.Contains(p.Value, "/%7E") {
+			for segment := range strings.SplitSeq(p.Value, "/") {
+				if segment == "%7E" || segment == "%7E%7E" {
+					return trailBasePath(t)
+				}
+			}
+		}
+	}
+	return trailField.encode(t)
+}
+
+// A stream or fragment keeps its links relative to the pane it belongs
+// to, even when the reader has moved focus elsewhere on the trail.
+func trailQuery(t trail, idx int) url.Values {
+	return url.Values{"trail": {trailRest(t)}, "idx": {strconv.Itoa(idx)}}
+}
+
+func trailFromQuery(query url.Values) (trail, error) {
+	return parseTrailField(query.Get("trail"), query.Get("idx"))
+}
 
 // trailDocLink is the URL of a link to doc from pane idx: the click algebra's
 // trail with the document focused.
@@ -337,19 +363,24 @@ func trailDocLink(doc domain.Ref, t trail, idx int) string {
 }
 
 // paneChunk encodes one pane address as its chunk (no leading slash).
-func paneChunk(p paneAddr) string {
+func (format trailFormat) paneChunk(p paneAddr) string {
 	if paneKinds[p.Kind].bare && p.World == "" {
 		return p.Kind
 	}
+	prefix := trailSegment(p.World) + "/" + p.Kind
 	switch p.Kind {
 	case paneFloor:
-		return url.PathEscape(p.World) + "/" + paneFloor + "/"
+		return prefix + "/"
 	case paneTag:
-		return url.PathEscape(p.World) + "/" + paneTag + "/" + url.PathEscape(p.Value)
-	case paneGraph:
-		return url.PathEscape(p.World) + "/" + paneGraph + mapTrailSegments(p.Value, trailSegEscape)
+		return prefix + "/" + trailSegment(p.Value)
 	default:
-		return url.PathEscape(p.World) + "/" + paneDoc + mapTrailSegments(p.Value, trailSegEscape)
+		segments := strings.Split(p.Value, "/")
+		for i, segment := range segments {
+			if format == trailPath || segment == trailSep || segment == trailListingSep {
+				segments[i] = trailSegment(segment)
+			}
+		}
+		return prefix + strings.Join(segments, "/")
 	}
 }
 

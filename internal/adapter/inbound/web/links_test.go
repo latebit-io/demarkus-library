@@ -14,6 +14,7 @@ func TestRewriteHref(t *testing.T) {
 		name, href, base, want string
 	}{
 		{"absolute doc", "/plans/universe-library.md", "/index.md", "/w/soul/d/plans/universe-library.md"},
+		{"escaped filename and fragment", "a%23b%3F%25.md#part", "/index.md", "/w/soul/d/a%23b%3F%25.md#part"},
 		{"relative doc from root", "architecture.md", "/index.md", "/w/soul/d/architecture.md"},
 		{"relative dir from root", "demarkus/", "/index.md", "/w/soul/d/demarkus/"},
 		{"relative doc from subdir", "world.go", "/adapter/outbound/index.md", "/w/soul/d/adapter/outbound/world.go"},

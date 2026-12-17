@@ -12,7 +12,7 @@ func TestPaneKindsDescribeEveryKind(t *testing.T) {
 		{paneDoc, false, false},
 		{paneGraph, false, false},
 		{paneTag, false, false},
-		{paneFloor, true, true},
+		{paneFloor, true, false},
 		{paneLibrarian, true, false},
 		{paneActivity, true, true},
 	}

@@ -50,9 +50,15 @@ func (t *versionsTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.
 	if err != nil {
 		return errResult(err)
 	}
+	body := strings.TrimSpace(raw.Body)
+	refs := []domain.Ref{ref}
+	for edition := range domain.ListedEditions(body, ref.Path) {
+		refs = append(refs, domain.Ref{World: ref.World, Path: edition.Path})
+	}
+	returned(ctx, call.ID, refs)
 	var b strings.Builder
 	fmt.Fprintf(&b, "mark://%s%s\n", ref.World, ref.Path)
-	b.WriteString(strings.TrimSpace(raw.Body))
+	b.WriteString(body)
 	fmt.Fprintf(&b, "\n\nopen %s/v<N> to read an edition\n", ref.Path)
 	return nibagent.ToolResult{Content: b.String()}
 }

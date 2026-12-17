@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,41 @@ import (
 func doc(world, path string) paneAddr   { return paneAddr{Kind: paneDoc, World: world, Value: path} }
 func tag(world, t string) paneAddr      { return paneAddr{Kind: paneTag, World: world, Value: t} }
 func graph(world, path string) paneAddr { return paneAddr{Kind: paneGraph, World: world, Value: path} }
+
+func TestTrailFieldAcrossLibraryVersions(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, field string
+	}{
+		{"raw path for old replicas", "/café #1?%.md", "café #1?%.md"},
+		{"literal escape", "/a%23b.md", "a%23b.md"},
+		{"reserved separators", "/~/~~/a & b.md", "%7E/%7E%7E/a & b.md"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := trail{Panes: []paneAddr{graph("w", tc.path), doc("w", tc.path)}, Focus: 1}
+			query, err := url.ParseQuery(trailQuery(state, 1).Encode())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "w/g/" + tc.field + "/~/w/d/" + tc.field
+			if got := query.Get("trail"); got != want {
+				t.Fatalf("legacy field = %q, want %q", got, want)
+			}
+			got, err := trailFromQuery(query)
+			if err != nil || !slices.Equal(got.Panes, state.Panes) || got.Focus != state.Focus {
+				t.Errorf("field round trip = %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestTrailFieldDistinguishesLiteralSeparatorEscapes(t *testing.T) {
+	state := trail{Panes: []paneAddr{doc("w", "/%7E/%7E%7E/~/x.md")}}
+	field := trailRest(state)
+	got, err := parseTrailField(field, "0")
+	if err != nil || !strings.HasPrefix(field, "/t/") || !slices.Equal(got.Panes, state.Panes) {
+		t.Errorf("field = %q, decoded as %+v, %v", field, got, err)
+	}
+}
 
 func TestTrailRoundTrip(t *testing.T) {
 	cases := []struct {
@@ -56,6 +92,9 @@ func TestTrailRoundTrip(t *testing.T) {
 		{"separator-named path segments escaped", trail{Panes: []paneAddr{
 			doc("w", "/a/~~/b.md"), graph("w", "/a/~/b.md")}, Focus: 1},
 			"/t/w/d/a/%7E%7E/b.md/~/w/g/a/%7E/b.md"},
+		{"escaped once, with literal percent escapes and separators", trail{Panes: []paneAddr{
+			doc("w", "/a #b?.md"), graph("w", "/café/%7E/%%.md"), tag("w", "~~"), tag("w", "%23")}, Focus: 3},
+			"/t/w/d/a%20%23b%3F.md/~/w/g/caf%C3%A9/%257E/%25%25.md/~/w/tags/%7E%7E/~/w/tags/%2523"},
 		{"extensionless doc mid-trail stays a doc", trail{Panes: []paneAddr{
 			doc("w", "/x.md/v12"), doc("w", "/an/")}, Focus: 1},
 			"/t/w/d/x.md/v12/~/w/d/an/"},
@@ -350,7 +389,7 @@ func TestTrailReaderURLRoundTrip(t *testing.T) {
 	if err != nil || parsed.Reader != 1 || parsed.Focus != 0 {
 		t.Errorf("round-trip: reader=%d focus=%d err=%v, want reader=1 focus=0", parsed.Reader, parsed.Focus, err)
 	}
-	// reader < 0 yields the bare trail — the ✕/backdrop/Esc close target.
+	// Back to trail and Escape return to the bare trail.
 	if got := trailReaderURL(tr, -1); got != "/t/w.io/d/a.md/~/w.io/d/b.md" {
 		t.Errorf("close URL = %q", got)
 	}

@@ -1,21 +1,33 @@
-{{/* The librarian pane (Phase 4): the reader's conversation as pane kind `a`.
-     Transcript exchanges render server-side from History; the expanded pane
-     carries the ask form — a real CSRF'd POST that works without JS (the
-     handler runs the ask and redirects back), enhanced by htmx into a live
-     SSE exchange appended to the transcript. */}}
+{{/* The expanded pane posts a CSRF-protected question. htmx appends
+     the live exchange, a plain form post returns the finished history. */}}
 {{/* The stock term is a role. A named librarian keeps the operator's wording. */}}
 {{define "librarian-in-prose"}}{{- $name := librarian -}}{{if eq $name stockBrand.Terms.Librarian}}the librarian{{else}}{{$name}}{{end}}{{end}}
 
+{{/* A frontispiece in the room's ink, paper and accent. */}}
+{{define "librarian-book"}}<svg class="ask-book" viewBox="0 0 162 100" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M13 56a72 50 0 0 1 137 0" stroke-dasharray="0 5.5" opacity=".58"/>
+  <circle cx="81" cy="34" r="17" fill="var(--accent)" stroke="none"/>
+  <path d="M26 62C43 43 107 17 135 16c23-1 2 18-26 29S43 67 26 62Z" stroke="var(--paper)" stroke-width="5"/>
+  <path d="M26 62C43 43 107 17 135 16c23-1 2 18-26 29S43 67 26 62Z"/>
+  <circle cx="122" cy="34" r="3" fill="currentColor"/>
+  <path d="M19 49v31q27-1 62 12 35-13 62-12V49" fill="var(--paper)"/>
+  <path d="M24 44v31q30 0 57 14 27-14 57-14V44" fill="var(--paper)"/>
+  <path d="M81 57Q59 40 30 40v30q29 0 51 17 22-17 51-17V40Q103 40 81 57v30" fill="var(--paper)"/>
+  <path d="M38 49q19 2 33 12m-33-5q19 2 33 12m-33-5q13 1 22 6m31-8q14-10 33-12m-33 19q14-10 33-12m-33 19q12-9 25-11" stroke-width="1.2" opacity=".6"/>
+  <path d="M107 74v15l5-5 5 2V71z" fill="var(--accent)" stroke="none"/>
+</svg>{{end}}
+
 {{define "librarian-body"}}
 {{- if not .Enabled }}
-<p class="ask-notice">The librarian is not on duty — no language-model provider is configured.</p>
+<div class="ask-intro ask-away">
+  <div><h1 class="ask-intro-title">{{ librarian }} is not on duty</h1>
+  <p>No language model is configured. <a href="/search" hx-boost="false">Search the library</a></p></div>
+  {{template "librarian-book"}}
+</div>
 {{- else }}
 <div class="librarian">
-{{/* The transcript is a bottom-anchored internal scroller: the outer div is
-     a column-reverse flexbox with ONE child, so the browser pins the scroll
-     to the newest exchange (and keeps it pinned while an answer streams)
-     with no JS — and the conversation stops dragging the rest of the trail
-     along when it grows. */}}
+{{/* The reversed column keeps a single child so new text stays in view
+     without moving the rest of the trail. */}}
 <div id="librarian-transcript">
   <div id="librarian-exchanges">
   {{- range .Exchanges }}
@@ -31,11 +43,12 @@
 {{/* The empty pane says what the librarian is for; it steps aside with the
      starters once the first exchange lands (library.css :has). */}}
 <div class="ask-intro">
-  <p class="ask-intro-title">Ask {{template "librarian-in-prose" .}}</p>
-  <p>Each answer links back to the documents it draws from.</p>
+  <div><h1 class="ask-intro-title">Ask {{template "librarian-in-prose" .}}</h1>
+  <p>{{if .Ask.Document}}Explore a passage, trace a claim, or compare this document with others.{{else}}Find a place to start and follow each answer back to its sources.{{end}}</p></div>
+  {{template "librarian-book"}}
 </div>
 {{- end }}
-{{- if .Ask.Notice }}<p class="ask-notice">{{ .Ask.Notice }}</p>{{ end }}
+{{- if .Ask.Notice }}<p class="ask-notice" role="status">{{ .Ask.Notice }}</p>{{ end }}
 <form class="ask-form" method="post" action="/a/ask"
       hx-post="/a/ask" hx-target="#librarian-exchanges" hx-swap="beforeend">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -43,17 +56,38 @@
   <input type="hidden" name="idx" value="{{ .Ask.Idx }}">
   <input type="hidden" name="focus" value="{{ .Ask.Focus }}">
   <div class="ask-row">
-    <textarea class="ask-input" name="question" rows="1" placeholder="Ask a question…"
-              aria-label="Question for {{template "librarian-in-prose" .}}" maxlength="4096" required
+    <textarea class="ask-input" name="question" rows="1" placeholder="{{if .Exchanges}}Ask a follow-up…{{else if .Ask.Document}}What would you like to understand?{{else}}What are you curious about?{{end}}"
+              aria-label="Question for {{template "librarian-in-prose" .}}" aria-describedby="ask-context" maxlength="4096" required
               {{- if .Ask.Autofocus }} autofocus{{ end }}></textarea>
-    <button type="submit" class="ask-send" title="Ask (Enter; Shift+Enter for a new line)">Ask</button>
+    <div class="ask-tools">
+      <div id="ask-context" class="ask-context">
+        {{- with .Ask.Document }}
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15"/></svg>
+        <span>Reading</span> {{template "preview-link" .}}
+        {{- else }}
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="11.5" ry="3.8" transform="rotate(-30 12 12)"/></svg>
+        {{ universe }}
+        {{- end }}
+      </div>
+      <span class="ask-hint">Shift + Enter for a new line</span>
+      <button type="submit" class="ask-send" title="Ask (Enter)" aria-keyshortcuts="Enter">Ask
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+      </button>
+    </div>
   </div>
   {{- if .Ask.Starters }}
-  {{/* Starters submit themselves as the question (preset) and step aside
-       once the first exchange lands (library.css :has). */}}
   <div class="ask-starters">
-    {{- range .Ask.Starters }}
-    <button type="submit" name="preset" value="{{ . }}" formnovalidate>{{ . }}</button>
+    {{- range $i, $question := .Ask.Starters }}
+    <button type="submit" name="preset" value="{{ $question }}" formnovalidate>
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+        {{- if eq $i 0 }}<path d="M4 4h16M4 9h11M4 14h16M4 19h9"/>
+        {{- else if eq $i 1 }}<circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5z"/>
+        {{- else }}<circle cx="5" cy="13" r="3"/><circle cx="16" cy="5" r="3"/><circle cx="18" cy="18" r="3"/><path d="m7.5 11 6-4M8 14l7 3"/>
+        {{- end }}
+      </svg>
+      {{ $question }}
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>
+    </button>
     {{- end }}
   </div>
   {{- end }}
@@ -63,62 +97,118 @@
 {{- end }}
 {{end}}
 
-{{/* Start over: a compose icon in the pane head, the conversation's toolbar.
-     Hidden until the transcript holds an exchange (library.css :has), so it
-     appears as soon as a live ask lands, without a reload. */}}
-{{define "librarian-reset"}}<form class="ask-reset" method="post" action="/a/new">
+{{/* Conversation controls in the pane head. A jump between question and
+     sources appears only when they cannot fit in the transcript together. */}}
+{{define "librarian-controls"}}<div class="ask-controls">
+<button class="ask-jump" type="button" aria-controls="librarian-transcript" hidden></button>
+<form class="ask-reset" method="post" action="/a/new">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <input type="hidden" name="trail" value="{{ .TrailRest }}">
   <input type="hidden" name="idx" value="{{ .Idx }}">
-  <button type="submit" title="New conversation" aria-label="New conversation"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg></button>
-</form>{{end}}
+  <button type="submit" title="New conversation" aria-label="New conversation"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg>New conversation</button>
+</form>
+</div>{{end}}
 
 {{/* The stale-answer note: hidden until a source the answers were read from
      moves on. */}}
 {{define "librarian-stale"}}{{ if . }}<p class="live-edition" role="status" hx-sse:connect="{{ . }}" hx-sse:close="done"><span class="edition-text"></span> · ask again for a fresh answer</p>{{ end }}{{end}}
 
-{{/* One exchange. A finished exchange (transcript) carries its steps, the
-     rendered Answer, and its sources; a live one (the htmx ask response)
-     carries StreamURL — the SSE block fills the same regions as the
-     librarian works, then settles into the finished markup: steps collapse,
-     sources appear, the working line and stop button go, and the named
-     `done` event closes the stream. htmx 4 SSE: every unnamed frame is an
-     <hx-partial> the server aims at one of these regions (relative to this
-     block), so the regions carry no swap attributes of their own. */}}
+{{/* The live and history paths share the settled fragments. htmx 4
+     directs SSE partials to targets relative to the live exchange. */}}
 {{define "librarian-exchange"}}<div class="exchange">
-  <p class="ask-q">{{ .Question }}</p>
+  <div class="ask-question">
+    <h2 class="ask-q">{{ .Question }}</h2>
+    <button class="ask-reuse" type="button" title="Edit this question and ask again" aria-label="Edit this question and ask again" hidden>
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h11a7 7 0 0 1 7 7v3M9 3 3 9l6 6"/></svg>
+    </button>
+  </div>
   {{- if .StreamURL }}
   <div class="exchange-live" hx-sse:connect="{{ .StreamURL }}" hx-sse:close="done">
-    <details class="ask-steps" open><summary>working the catalog</summary><ol class="ask-trace"></ol></details>
+    <div class="ask-work">
+      <details class="ask-steps"><summary>Looking through the collection</summary><ol class="ask-trace"></ol></details>
+      {{template "librarian-path"}}
+    </div>
     <div class="ask-answer"></div>
-    <p class="ask-sources" hidden></p>
     <div class="ask-live" role="status">
-      <span class="ask-ticker" role="img" aria-label="working"><i></i><i></i><i></i></span>
+      <span class="ask-ticker" role="img" aria-label="Working"><i></i><i></i><i></i></span>
       <form class="ask-stop" method="post" action="/a/stop" hx-post="/a/stop" hx-swap="none">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <button type="submit" title="Stop the answer" aria-label="Stop the answer"></button>
+        <button type="submit" title="Stop the answer" aria-label="Stop the answer">Stop</button>
       </form>
     </div>
+    <div class="ask-sources" hidden></div>
   </div>
   {{- else }}
-  {{template "librarian-steps" .Steps}}
-  <div class="ask-answer">{{ .Answer }}
-    {{- if .Stopped }}<p class="ask-notice">stopped{{ if not .Answer }} before an answer{{ end }}</p>
-    {{- else if not .Answer }}<p class="ask-notice">no answer — ask again</p>{{ end }}</div>
+  {{- if .Steps }}
+  <div class="ask-work">
+    {{template "librarian-steps" .Steps}}
+    {{template "librarian-path"}}
+  </div>
+  {{- end }}
+  <div class="ask-answer">{{ .Answer }}</div>
+  {{template "librarian-notice" .Notice}}
   {{template "librarian-sources" .Sources}}
   {{- end }}
 </div>{{end}}
+
+{{define "librarian-notice"}}{{if .}}<p class="ask-notice" role="status">{{.}}</p>{{end}}{{end}}
 
 {{/* The work behind an answer, collapsed once it is done: each step says what
      the librarian did and links the document it touched. */}}
 {{define "librarian-steps"}}{{ if . }}<details class="ask-steps"><summary>{{ len . }} {{ if eq (len .) 1 }}step{{ else }}steps{{ end }}</summary><ol class="ask-trace">
   {{- range . }}{{template "librarian-step" .}}{{ end }}</ol></details>{{ end }}{{end}}
 
-{{define "librarian-step"}}<li>{{ .Text }}{{ if .Href }} <a href="{{ .Href }}">{{ .Label }}</a>{{ end }}</li>{{end}}
+{{define "librarian-step"}}<li
+  {{- if .Visit.Tool }} data-visit="{{.Visit.Tool}}" data-round="{{.Visit.Round}}" data-from="{{.Visit.From}}"
+    {{- with .Visit.Subject }} data-subject="{{.}}"{{end}}
+    {{- if .Visit.Read }} data-opened{{end}}
+    {{- with .Key }} data-ref="{{.}}"{{end}}
+  {{- end }}
+  {{- with .Visit.FailedStep }} data-failed="{{.}}"{{end}}>{{ .Text }}{{ if .Href }} <a href="{{ .Href }}">{{ .Label }}</a>{{ end }}</li>{{end}}
 
-{{/* The documents an answer was grounded in — every one the librarian opened,
-     cited in the prose or not — and, when the prose cites documents not yet
-     open, one link that lays them out as panes. */}}
-{{define "librarian-sources"}}{{ if or .Items .OpenAll }}<p class="ask-sources">
-  {{- if .Items }}<span class="ask-sources-label">sources</span>{{ range .Items }} <a class="ask-source" href="{{ .Href }}" title="{{ .Label }}">{{ .Title }}</a>{{ end }}{{ end }}
-  {{- if .OpenAll }} <a class="ask-open" href="{{ .OpenAll }}">open the {{ if eq .Opened 1 }}cited document as a pane{{ else }}{{ .Opened }} cited documents as panes{{ end }}</a>{{ end }}</p>{{ end }}{{end}}
+{{/* Live reads confirm individual steps. Once settled, the trace holds
+     those confirmations and the sources list names each document once. */}}
+{{define "librarian-read"}}<span hidden data-read="{{.Key}}" data-title="{{.Title}}"{{with .ReadStep}} data-read-step="{{.}}"{{end}}{{if .Cited}} data-cited{{end}}></span>{{end}}
+
+{{define "librarian-path"}}
+<button type="button" class="ask-path-open" aria-haspopup="dialog" aria-controls="ui:reading-path" hidden>
+  <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="5" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M7.5 12C13 12 11 5 16.5 5M7.5 12c5.5 0 3.5 7 9 7"/></svg>
+  Reading path
+  <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m0-6-7 7M4 14v6h6m-6 0 7-7"/></svg>
+</button>
+<div class="ask-path-view" aria-hidden="true" hidden></div>
+{{end}}
+
+{{define "reading-path"}}
+<div id="ui:reading-path" class="graph-backdrop reading-path" hidden>
+  <div class="graph-panel" role="dialog" aria-modal="true" aria-labelledby="ui:path-heading" aria-describedby="ui:path-key">
+    <div class="graph-head">
+      <span class="graph-kind" id="ui:path-heading">Reading path</span><span class="graph-title"></span>
+      {{template "graph-controls"}}
+    </div>
+    <div class="graph-canvas"></div>
+    <div class="path-key" id="ui:path-key">
+      <span class="path-count" role="status"></span>
+      <span class="path-match">Address in earlier results</span>
+      <span class="path-next">Next round</span>
+      <span class="path-marker" hidden></span>
+    </div>
+    <p class="graph-foot" data-idle="Scroll to zoom · Drag to pan · 0 to fit · Esc to close"></p>
+  </div>
+</div>
+{{end}}
+
+{{/* List every document consulted. Only the answer's citations feed
+     the action that opens documents beside the conversation. */}}
+{{define "librarian-sources"}}{{ if or .Items .OpenAll }}<section class="ask-sources" aria-label="Sources">
+  <div class="ask-source-head">
+    {{- if .Items }}<h3 class="ask-sources-label">Sources <span>{{len .Items}}</span></h3>{{end}}
+    {{- if .OpenAll }}<a class="ask-open" href="{{ .OpenAll }}">Open {{if eq .Opened 1}}cited document{{else}}{{.Opened}} cited documents{{end}}
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>{{end}}
+  </div>
+  {{- if .Items }}
+  <ol class="ask-list">
+    {{- range .Items }}<li class="ask-source">{{template "preview-link" .}}{{template "librarian-read" .}}</li>{{end}}
+  </ol>
+  {{- end }}
+</section>{{end}}{{end}}

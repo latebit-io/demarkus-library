@@ -8,7 +8,17 @@
 {{define "pane-address"}}{{ or .Label .World }}{{ .Path }}{{end}}
 
 {{define "pane"}}{{if eq .Mode "spine"}}{{template "spine" .}}{{else}}<section class="pane {{ .Mode }}" data-kind="{{ .Kind }}" data-key="{{template "pane-address" .}}">
-  <header class="pane-head"><a href="{{ .FocusURL }}"><code>{{template "pane-address" .}}</code></a>{{if .MarkURL}}{{template "copy-mark" .MarkURL}}{{end}}{{if .HeadStatus}} <span class="status status-{{ .HeadStatus }}">{{ .HeadStatus }}</span>{{end}}{{if .ReaderURL}} <a class="reader-link" href="{{ .ReaderURL }}">reader</a>{{end}}{{if .MetaURL}} <a class="reader-link" href="{{ .MetaURL }}">meta</a>{{end}}{{if .AskURL}} <a class="reader-link ask-link" href="{{ .AskURL }}" title="Ask {{template "librarian-in-prose" .}} about this document">ask</a>{{end}}{{if .Librarian}}{{if .Librarian.Ask}}{{template "librarian-reset" .Librarian.Ask}}{{end}}{{end}}</header>
+  <header class="pane-head">
+    <span class="pane-location">
+      <a class="pane-address" href="{{ .FocusURL }}" title="{{template "pane-address" .}}"><code>{{template "pane-address" .}}</code></a>
+      {{- if .MarkURL }}{{template "copy-mark" .MarkURL}}{{end}}
+      {{- if .HeadStatus }}<span class="status status-{{ .HeadStatus }}">{{ .HeadStatus }}</span>{{end}}
+    </span>
+    {{- if .ReaderURL }}<a class="reader-link" href="{{ .ReaderURL }}"{{if eq .Mode "focused"}} aria-keyshortcuts="r" title="Reader mode (r)"{{end}}>Reader</a>{{end}}
+    {{- if .MetaURL }}<a class="reader-link" href="{{ .MetaURL }}">Details</a>{{end}}
+    {{- if .AskURL }}<a class="reader-link ask-link" href="{{ .AskURL }}" title="Ask {{template "librarian-in-prose" .}} about this document">Ask</a>{{end}}
+    {{- with .Librarian }}{{with .Ask}}{{template "librarian-controls" .}}{{end}}{{end}}
+  </header>
   {{- if .LiveURL }}
   {{template "live-edition" .}}
   {{- end }}
@@ -19,7 +29,7 @@
       {{- else if or .Floor .Activity }}
       {{/* The pane head already names the pane; the heading stays for screen readers. */}}
       <h1 class="sr-only">{{ .Title }}</h1>
-      {{ with .Floor }}{{template "floor-body" .}}{{ else }}{{template "pulse" .Activity}}{{ with .Presence }}{{template "presence" .}}{{ end }}{{ end }}
+      {{ with .Floor }}{{template "floor-body" .}}{{ else }}{{template "pulse" .Activity}}{{ end }}
       {{- else }}
       <h1{{if .TitleAnchor}} id="{{ .TitleAnchor }}"{{end}}>{{ .Title }}</h1>
       {{ .Content }}
@@ -57,6 +67,7 @@
   {{template "map-overlay" .}}
   {{template "universe-overlay" .}}
   {{template "diagram-overlay"}}
+  {{range .Panes}}{{if .Librarian}}{{template "reading-path"}}{{break}}{{end}}{{end}}
   {{template "palette" .}}
 </body>
 </html>{{end}}
@@ -89,8 +100,8 @@
      margin "map" link, islands.js), so an unopened map costs no catalog read.
      Nodes extend the trail; navigating dismisses it. Reuses the overlay chrome. */}}
 {{define "map-overlay"}}
-{{- if .MapHas}}
-<div id="map-overlay" class="graph-backdrop" hidden data-map-url="/w/{{ .MapWorldPath }}/u?overlay=1"{{with .LiveGraphURL}} data-live-graph="{{.}}"{{end}}>
+{{- if or .OverlayMapURL .FloorHas (and .MetaPane .MetaPane.MapURL) (and .Reader .Reader.MapURL)}}
+<div id="map-overlay" class="graph-backdrop" hidden{{with .OverlayMapURL}} data-map-url="{{.}}?overlay=1"{{end}}{{with .LiveGraphURL}} data-live-graph="{{.}}"{{end}}>
   <div class="graph-panel" role="dialog" aria-modal="true" aria-labelledby="map-title">
     <div class="graph-head">
       <span class="graph-kind">World graph</span><span id="map-title" class="graph-title">{{ .MapWorld }}</span>
@@ -155,27 +166,42 @@
 </div>
 {{end}}
 
-{{/* The trail dock (ADR 0006 §2): the bottom orientation strip. A <details>
-     gives zero-JS minimize — closed shows just the header, freeing vertical
-     space. Entries rewind on click; connectors show walk (solid) vs jump
-     (dashed); "from here →" chips extend into one-hop reference neighbors. */}}
+{{/* Trail links move focus without discarding any panes. Only a related
+     page extends the path. */}}
 {{define "dock"}}
 <details class="dock" open>
-  <summary class="dock-head">trail</summary>
+  <summary class="dock-head">Trail</summary>
   <div class="dock-body" role="navigation" aria-label="Reading trail">
-    <ol class="dock-trail">
-      {{- range .Entries }}
-      <li class="dock-entry{{if .Active}} active{{end}}{{if not .First}}{{if .Walked}} walked{{else}} jumped{{end}}{{end}}"{{if .Active}} aria-current="step"{{end}}>
-        {{- if and .ShowWorld (ne .World .Label) }}<span class="dock-world">{{ .World }}</span>{{ end }}
-        <a class="dock-link" href="{{ .URL }}">{{ .Label }}</a>
-      </li>
+    <div class="dock-path">
+      {{- /* When the trail won't fit, islands.js turns the same list into
+             a popover. The current title stays on the page. */}}
+      <button type="button" class="dock-jump" popovertarget="ui:library-trail-pages" title="Show full trail">
+        <span class="dock-title">{{ .Current }}</span>
+        <span class="dock-index">{{ .Position }}/{{ len .Entries }}</span>
+      </button>
+      <ol class="dock-trail" id="ui:library-trail-pages">
+        {{- range $i, $entry := .Entries }}
+        <li class="dock-entry{{if .Active}} active{{end}}{{if $i}}{{if .Walked}} walked{{else}} jumped{{end}}{{end}}"{{if .Active}} aria-current="step"{{end}}>
+          <a class="dock-link" href="{{ .URL }}"{{with .Location}} title="{{ $entry.Label }} · {{ . }}"{{end}}>
+            {{- with .World }}<span class="dock-world">{{ . }}</span>{{ end -}}
+            <span class="dock-title">{{ .Label }}</span>
+            {{- with .Location }}<span class="dock-location">{{ . }}</span>{{end}}
+          </a>
+        </li>
+        {{- end }}
+      </ol>
+      {{- if .Chips }}
+      <div class="dock-onward" role="group" aria-label="From here" hidden>
+        <span class="dock-from" aria-hidden="true">From here <svg viewBox="0 0 20 20" class="nav-icon"><path d="M2 10h15m-6-6 6 6-6 6"/></svg></span>
+        {{- range .Chips }}{{template "preview-link" .}}{{end}}
+      </div>
       {{- end }}
-    </ol>
+    </div>
     {{- if .Chips }}
-    <div class="dock-chips">
-      <span class="dock-from">from here →</span>
+    <button type="button" class="dock-related" popovertarget="ui:library-related-pages">Related <span>{{ len .Chips }}</span></button>
+    <div class="dock-chips paper-menu" id="ui:library-related-pages" popover>
       {{- range .Chips }}
-      <a class="dock-chip" href="{{ .URL }}">{{ .Label }}</a>
+      <a class="dock-chip" href="{{ .URL }}">{{ .Title }}<span>{{ .Location }}</span></a>
       {{- end }}
     </div>
     {{- end }}
@@ -183,38 +209,83 @@
 </details>
 {{end}}
 
-{{/* The reader overlay (R4): a focus lens over the dimmed trail — the same
-     doc-body + margin as the focused pane, centered. URL state (?reader=i);
-     the scrim and ✕ are <a> links back to the bare trail, so Back, the ✕, a
-     backdrop click, and Esc (islands.js) all close it. SSR + CSS only. */}}
-{{/* The metadata overlay (the record lens, ?meta=<i>): the addressed doc's
-     catalog card — status, tags, OKF, provenance, hashes, backlinks, escape
-     links — summoned from the pane head's "meta" affordance in the
-     pane-scroll room, where the margin is not docked. Same close grammar as
-     the reader: scrim, ✕, Esc (islands.js clicks the reader-close), Back. */}}
+{{/* Details opens the document's catalog record (?meta=i). Both overlays
+     close to the same trail URL, keeping all the panes and their focus. */}}
 {{define "meta-overlay"}}<div class="reader-backdrop meta-backdrop">
   <a class="reader-scrim" href="{{ .CloseURL }}" tabindex="-1" aria-hidden="true"></a>
   <div class="reader-panel meta-panel" tabindex="-1" role="dialog" aria-modal="true" aria-label="Document metadata">
-    <a class="reader-close" href="{{ .CloseURL }}" title="Close (Esc)" aria-label="Close metadata">✕</a>
-    <p class="meta-title"><code>{{ .MetaPane.World }}{{ .MetaPane.Path }}</code></p>
+    <a class="reader-close" href="{{ .CloseURL }}" title="Close (Esc)" aria-label="Close metadata">
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </a>
     {{template "doc-meta" .MetaPane}}
   </div>
 </div>{{end}}
 
 {{define "reader"}}<div class="reader-backdrop">
-  <a class="reader-scrim" href="{{ .CloseURL }}" tabindex="-1" aria-hidden="true"></a>
   <div class="reader-panel" tabindex="-1" role="dialog" aria-modal="true" aria-label="Reader">
-    <a class="reader-close" href="{{ .CloseURL }}" title="Close (Esc)" aria-label="Close reader">✕</a>
+    <header class="reader-head">
+      <a class="reader-close" href="{{ .CloseURL }}" title="Back to trail (Esc)" aria-keyshortcuts="Escape r">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+        Back to trail
+      </a>
+      {{- if .Reader.HasMargin }}
+      <div class="reader-running"><span class="reader-section"></span></div>
+      <div class="reader-tools">
+        <button type="button" popovertarget="ui:reader-contents" aria-label="Contents" title="Contents" hidden>
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/></svg>
+          <span>Contents</span>
+        </button>
+        <nav class="paper-menu reader-contents" id="ui:reader-contents" popover aria-label="Contents"></nav>
+        <button type="button" popovertarget="ui:reader-type" aria-label="Reading settings" title="Reading settings"><span class="reader-aa">Aa</span></button>
+        <div class="paper-menu reader-type" id="ui:reader-type" popover role="group" aria-label="Reading settings">
+          <div class="reader-size">
+            <span class="menu-label">Text size</span>
+            <button type="button" value="-1" aria-label="Decrease text size">−</button>
+            <output aria-label="Text size"></output>
+            <button type="button" value="1" aria-label="Increase text size">+</button>
+          </div>
+          <div class="reader-layout" role="group" aria-label="Page layout">
+            <span class="menu-label">Page layout</span>
+            <button type="button" value="single"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="1.5"/></svg>Single page</button>
+            <button type="button" value="book"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15"/></svg>Two pages</button>
+          </div>
+          <div class="reader-width" role="group" aria-label="Line width">
+            <span class="menu-label">Line width</span>
+            <button type="button" value="narrow">Narrow</button>
+            <button type="button" value="standard">Standard</button>
+            <button type="button" value="wide">Wide</button>
+          </div>
+        </div>
+        <button type="button" popovertarget="ui:reader-details" aria-label="Document details" title="Document details">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.25"/><path d="M12 16v-5m0-3.3v-.1"/></svg>
+        </button>
+        <aside class="doc-margin paper-menu reader-details" id="ui:reader-details" popover aria-label="Document details">
+          {{template "doc-meta" .Reader}}
+        </aside>
+      </div>
+      {{- end }}
+    </header>
     <div class="pane-cols">
+      <div class="reader-imprint">
+        {{template "world-mark" .Reader.World}}<span>{{brand .Reader.World}}</span>
+        <span class="reader-estimate"></span>
+      </div>
       <article class="doc-body"{{if .Reader.MarkURL}} data-mark="{{ .Reader.MarkURL }}"{{end}}>
         <h1{{if .Reader.TitleAnchor}} id="{{ .Reader.TitleAnchor }}"{{end}}>{{ .Reader.Title }}</h1>
         {{ .Reader.Content }}
       </article>
-      {{- if .Reader.HasMargin }}
-      <aside class="doc-margin">
-        {{template "doc-meta" .Reader}}
-      </aside>
-      {{- end }}
+      {{- if .Reader.HasMargin }}<div class="reader-end" aria-hidden="true">✦</div>{{end}}
     </div>
+    {{- if .Reader.HasMargin }}
+    <nav class="reader-pages" aria-label="Turn pages">
+      <button type="button" value="-1" aria-keyshortcuts="ArrowLeft PageUp">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Previous
+      </button>
+      <output aria-label="Pages"></output>
+      <button type="button" value="1" aria-keyshortcuts="ArrowRight PageDown">
+        Next<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+      </button>
+    </nav>
+    {{- end }}
   </div>
 </div>{{end}}

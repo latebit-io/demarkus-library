@@ -101,7 +101,7 @@ func (h *SpatialHandler) WorldMapPage(c *echo.Context) error {
 			open:   strings.Split(c.QueryParam("open"), ","),
 			reveal: c.QueryParam("reveal"),
 			openURL: func(keys []string) string {
-				return "/w/" + url.PathEscape(world) + "/u?overlay=1&open=" + url.QueryEscape(strings.Join(keys, ","))
+				return worldMapRoute(world) + "?overlay=1&open=" + url.QueryEscape(strings.Join(keys, ","))
 			},
 		}
 		nodeURL := trailNodeURL(t, t.Focus)

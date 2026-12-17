@@ -21,6 +21,7 @@ type fakeReading struct {
 	docs          map[string]domain.Document
 	errs          map[string]error
 	raw           domain.RawDocument
+	contributions domain.Contributions
 	raws          map[string]domain.RawDocument // per-path raw sources; nil ⇒ raw/err for every path
 	rawsWorld     string                        // when set, raws belong to this world only; others are empty
 	trackRaw      bool                          // record Raw calls in calls (branding cache tests)
@@ -74,6 +75,12 @@ func (f *fakeReading) Browse(_ context.Context, _, path string) (domain.Document
 
 func (f *fakeReading) History(_ context.Context, _, path string) (domain.Document, error) {
 	return f.record("History", path)
+}
+
+func (f *fakeReading) Contributors(_ context.Context, ref domain.Ref, through int, progress func(int, int)) (domain.Contributions, error) {
+	_, err := f.record("Contributors", ref.Path)
+	progress(0, through)
+	return f.contributions, err
 }
 
 func (f *fakeReading) Search(_ context.Context, _, _, q string) (domain.Document, error) {

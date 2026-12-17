@@ -168,11 +168,11 @@ func TestFloorPaneRendersBrandedCards(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`<h1 class="sr-only">Universe</h1>`, // the pane head names it; readers still get a heading
-		`<p class="floor-bar"><span class="floor-sum">2 worlds · 6&#43; docs · 1 unreadable · 1 portal</span>`, // html/template escapes "+"
+		`<div class="floor-bar"><span class="floor-sum">2 worlds · 6&#43; docs · 1 unreadable · 1 portal</span>`, // html/template escapes "+"
 		`<li class="world-card" style="--world-accent: #8250df">`,
 		`<a class="world-door" href="/t/u/~/team-a/d/"><img class="world-logo" src="/theme/worlds/team-a/logo" alt=""><span class="world-name">Team Room</span></a>`,
 		`<p class="world-host">team-a</p>`,
-		`<a href="/t/u/~/team-a/d/plans/" title="2 docs">plans/</a>`,
+		`<a href="/t/u/~/team-a/d/plans/" title="2&#43; docs">plans/</a>`,
 		`<li class="world-card gone">`,
 		`<span class="world-name">old-world</span>`,
 		`<li class="world-card federated">`,
@@ -377,9 +377,9 @@ func TestRootOpensLibrarianBesideFloor(t *testing.T) {
 	}
 	body := get(app, "/t/u/~/a?focus=0").Body.String()
 	for _, want := range []string{
-		`<p class="ask-intro-title">Ask the librarian</p>`,
+		`<h1 class="ask-intro-title">Ask the librarian</h1>`,
 		`class="ask-form"`,
-		`<a class="dock-link" href="/t/u/~/a">librarian</a>`,
+		`<a class="dock-link" href="/t/u/~/a"><span class="dock-title">Librarian</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("home canvas missing %q", want)
@@ -389,7 +389,7 @@ func TestRootOpensLibrarianBesideFloor(t *testing.T) {
 		t.Error("the librarian beside the floor collapsed, or took the cursor from the floor")
 	}
 	// The first link already says "universe", and the librarian has no world.
-	if strings.Contains(body, `<span class="dock-world">`) || !strings.Contains(body, `>universe</a>`) {
+	if strings.Contains(body, `<span class="dock-world">`) || !strings.Contains(body, `class="dock-title">Universe</span>`) {
 		t.Error("the home trail should show one universe link without a duplicate or empty world chip")
 	}
 }

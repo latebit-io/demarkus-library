@@ -71,6 +71,9 @@ type Config struct {
 	Catalog port.Catalog
 	Graph   port.GraphService
 	Map     port.MapService
+	// RenderFragment optionally renders the exact markdown returned by
+	// open, keeping title links that a document preview would lift out.
+	RenderFragment func(string) (string, error)
 	// DefaultWorld is where world-less tool calls read, mirroring the
 	// reading room's default-world routing.
 	DefaultWorld string
@@ -142,7 +145,7 @@ func New(cfg Config) (*Librarian, error) {
 		&worldsTool{maps: cfg.Map},
 		&findTool{reader: cfg.Reader},
 		&lookupTool{catalog: cfg.Catalog},
-		&openTool{reader: cfg.Reader, defaultWorld: cfg.DefaultWorld},
+		&openTool{reader: cfg.Reader, defaultWorld: cfg.DefaultWorld, renderFragment: cfg.RenderFragment},
 		&linksTool{graph: cfg.Graph, reader: cfg.Reader, defaultWorld: cfg.DefaultWorld},
 		&versionsTool{catalog: cfg.Catalog, defaultWorld: cfg.DefaultWorld},
 		&recentTool{catalog: cfg.Catalog, now: time.Now},
@@ -220,7 +223,7 @@ func (l *Librarian) Attach(ctx context.Context, conversation, askID string) (<-c
 func replay(ex domain.LibrarianExchange) <-chan domain.LibrarianEvent {
 	out := make(chan domain.LibrarianEvent, len(ex.Steps)+len(ex.Sources)+2)
 	for _, step := range ex.Steps {
-		out <- domain.LibrarianEvent{Kind: domain.LibrarianTrace, Text: step.Text, Ref: step.Ref}
+		out <- step.TraceEvent()
 	}
 	for _, src := range ex.Sources {
 		out <- domain.LibrarianEvent{Kind: domain.LibrarianSourceOpened, Text: src.Title, Ref: src.Ref}
@@ -228,7 +231,7 @@ func replay(ex domain.LibrarianExchange) <-chan domain.LibrarianEvent {
 	if ex.Answer != "" {
 		out <- domain.LibrarianEvent{Kind: domain.LibrarianAnswer, Text: ex.Answer}
 	}
-	out <- domain.LibrarianEvent{Kind: domain.LibrarianDone}
+	out <- domain.LibrarianEvent{Kind: domain.LibrarianDone, Stopped: ex.Stopped}
 	close(out)
 	return out
 }

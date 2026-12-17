@@ -15,7 +15,7 @@ import (
 // catalog at a glance. Everything comes from the floor's catalog sample, so a
 // card costs no read beyond the world's own branding.
 const (
-	cardSections = 6  // section chips per card, largest first
+	cardSections = 6  // direct section links on a closed card, largest first
 	cardFeatured = 3  // featured documents per card, by importance
 	skyDots      = 24 // documents drawn in a card's constellation
 	skyDotScale  = 1.6
@@ -28,7 +28,6 @@ type floorVM struct {
 	Toggle   template.HTML
 	Cards    []worldCardVM
 	Map      template.HTML
-	Pulse    *pulseVM    // the focused floor's recent activity; nil = none
 	Presence *presenceVM // who is here, on the focused floor; nil = no list
 }
 
@@ -38,6 +37,8 @@ type worldCardVM struct {
 	World        string // the world's name, which is also its address
 	Title        string // its root index.md title; "" when uncatalogued
 	URL          string // the door: the world's stacks on the trail
+	MapURL       string // shared overlay, also accessible from the constellation
+	ExploreURL   string // requested only on expansion
 	Portal       bool
 	Unreadable   bool
 	Sky          template.HTML // "" without documents
@@ -91,9 +92,13 @@ func worldCards(floor domain.Floor, t trail, idx int) []worldCardVM {
 		var stats []string
 		if !fw.Portal && !fw.Err {
 			docs := contentDocs(fw.Docs)
+			if len(docs) > 0 {
+				card.MapURL = worldMapRoute(fw.World.Name)
+				card.ExploreURL = worldContentsURL(fw.World.Name, t, idx)
+			}
 			card.Title = indexTitle(docs)
 			card.Sky = worldSky(docs)
-			card.Sections, card.MoreSections = worldSections(docs, open)
+			card.Sections, card.MoreSections = worldSections(docs, fw.Truncated, open)
 			card.Featured = featuredDocs(docs, open)
 			count, atLeast := fw.DocCount(len(docs))
 			stats = append(stats, sampledCount(count, "doc", "docs", atLeast))
@@ -104,10 +109,10 @@ func worldCards(floor domain.Floor, t trail, idx int) []worldCardVM {
 				stats = append(stats, sampledCount(n, "section", "sections", fw.Truncated))
 			}
 		}
-		if n := linksOut[fw.World.Name]; n > 0 {
+		if n := len(linksOut[fw.World.Name]); n > 0 {
 			stats = append(stats, "links to "+plural(n, "world"))
 		}
-		if n := linksIn[fw.World.Name]; n > 0 {
+		if n := len(linksIn[fw.World.Name]); n > 0 {
 			stats = append(stats, fmt.Sprintf("linked from %d", n))
 		}
 		card.Stats = strings.Join(stats, " · ")
@@ -165,16 +170,20 @@ func atLeastCount(count int, atLeast bool) string {
 	return fmt.Sprint(count)
 }
 
-// worldSections are the world's top-level directories, largest first, and
-// how many more did not fit.
-func worldSections(docs []domain.FloorDoc, open func(string) string) (shown []cardLink, more int) {
+// Both the shortcuts and the expanded contents follow the same order.
+func worldDirectories(docs []domain.FloorDoc) []domain.WorldCluster {
 	dirs := slices.DeleteFunc(domain.ClusterByDir(docs, 0), func(c domain.WorldCluster) bool { return c.Dir == "" })
 	// Stable, so equal sizes keep ClusterByDir's alphabetical order.
 	slices.SortStableFunc(dirs, func(a, b domain.WorldCluster) int { return cmp.Compare(b.More, a.More) })
+	return dirs
+}
+
+func worldSections(docs []domain.FloorDoc, truncated bool, open func(string) string) (shown []cardLink, more int) {
+	dirs := worldDirectories(docs)
 	fits := dirs[:min(len(dirs), cardSections)]
 	shown = make([]cardLink, 0, len(fits))
 	for _, c := range fits {
-		shown = append(shown, cardLink{Label: c.Dir + "/", URL: open(c.ListPath), Hint: plural(c.More, "doc")})
+		shown = append(shown, cardLink{Label: c.Dir + "/", URL: open(c.ListPath), Hint: sampledCount(c.More, "doc", "docs", truncated)})
 	}
 	return shown, len(dirs) - len(fits)
 }
@@ -190,25 +199,32 @@ func featuredDocs(docs []domain.FloorDoc, open func(string) string) []cardLink {
 		if d.Path == "/index.md" {
 			continue
 		}
-		links = append(links, cardLink{Label: d.Title, URL: open(d.Path), Hint: d.Path})
+		links = append(links, cardLink{Label: cardDocTitle(d), URL: open(d.Path), Hint: d.Path})
 	}
 	return links
 }
 
-// worldLinks counts, per world, the distinct worlds it links to and is
-// linked from.
-func worldLinks(edges []domain.Edge) (out, in map[string]int) {
-	type pair struct{ from, to string }
-	seen := map[pair]bool{}
-	out, in = map[string]int{}, map[string]int{}
+func cardDocTitle(d domain.FloorDoc) string {
+	return cmp.Or(d.Title, refTitle(domain.Ref{Path: d.Path}), d.Path)
+}
+
+// One neighbour per world, however many documents link across.
+type worldPeers map[string]map[string]bool
+
+func (peers worldPeers) add(from, to string) {
+	if peers[from] == nil {
+		peers[from] = make(map[string]bool)
+	}
+	peers[from][to] = true
+}
+
+func worldLinks(edges []domain.Edge) (out, in worldPeers) {
+	out, in = worldPeers{}, worldPeers{}
 	for _, e := range edges {
-		p := pair{e.From.World, e.To.World}
-		if p.from == p.to || seen[p] {
-			continue
+		if from, to := e.From.World, e.To.World; from != to {
+			out.add(from, to)
+			in.add(to, from)
 		}
-		seen[p] = true
-		out[p.from]++
-		in[p.to]++
 	}
 	return out, in
 }

@@ -87,7 +87,7 @@ func returnTrail(trailParam, paneParam string) (trail, int, bool) {
 	if trailParam == "" {
 		return trail{}, 0, false
 	}
-	t, err := parseTrail(trailParam, "", "")
+	t, err := parseTrailField(trailParam, "")
 	if err != nil {
 		return trail{}, 0, false
 	}
@@ -471,7 +471,7 @@ func editCancelURL(vm *editVM) string {
 		return trailURL(trailFocused(t, idx))
 	}
 	if vm.Create {
-		return "/w/" + vm.WorldPath + "/u"
+		return worldMapRoute(vm.World)
 	}
 	return docRoute(vm.World, vm.Path)
 }

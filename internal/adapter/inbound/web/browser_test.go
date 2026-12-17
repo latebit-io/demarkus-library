@@ -268,6 +268,9 @@ func (c *cdp) key(t *testing.T, key string) {
 	params := map[string]any{"type": "keyDown", "key": key}
 	if len([]rune(key)) == 1 {
 		params["text"] = key
+	} else if key == "Escape" {
+		// Chrome needs the virtual key for native popover dismissal.
+		params["windowsVirtualKeyCode"] = 27
 	}
 	c.call(t, "Input.dispatchKeyEvent", params)
 	c.call(t, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key})

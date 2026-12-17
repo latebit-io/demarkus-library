@@ -169,7 +169,7 @@ func currentTrail(c *echo.Context) trail {
 	if err != nil {
 		return trail{Focus: -1}
 	}
-	rest, ok := strings.CutPrefix(u.Path, "/t/")
+	rest, ok := strings.CutPrefix(u.EscapedPath(), "/t/")
 	if !ok {
 		return trail{Focus: -1}
 	}
@@ -177,7 +177,7 @@ func currentTrail(c *echo.Context) trail {
 	if err != nil {
 		return trail{Focus: -1}
 	}
-	return t
+	return t.withMeta(u.Query().Get("meta"))
 }
 
 // paletteWorld is the world the search scopes to by default: the focused pane's

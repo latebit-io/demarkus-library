@@ -142,7 +142,7 @@ func (h *LibrarianHandler) ResetLibrarian(c *echo.Context) error {
 // junk trail degrades to the bare librarian trail rather than failing.
 func librarianFormTrail(c *echo.Context) trail {
 	idx, _ := strconv.Atoi(c.FormValue("idx"))
-	t, err := parseTrail(c.FormValue("trail"), strconv.Itoa(idx), "")
+	t, err := parseTrailField(c.FormValue("trail"), strconv.Itoa(idx))
 	if err != nil || t.Panes[t.Focus].Kind != paneLibrarian {
 		return trail{Panes: []paneAddr{{Kind: paneLibrarian}}, Focus: 0, Reader: -1, Meta: -1}
 	}

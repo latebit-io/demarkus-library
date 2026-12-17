@@ -79,7 +79,7 @@ func (t *recentTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.To
 		fmt.Fprintf(&b, "Nothing changed in the last %s%s.\n", dayWord(days), inWorld(in.World))
 	} else {
 		fmt.Fprintf(&b, "Modified since %s, most important first (no per-document dates here — versions has them):\n", since.UTC().Format("2006-01-02"))
-		writeHits(&b, result.Hits)
+		returned(ctx, call.ID, writeHits(&b, result.Hits))
 	}
 	if partial != nil {
 		fmt.Fprintf(&b, "%s.\n", partial.Error())

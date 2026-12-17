@@ -1,9 +1,6 @@
-// islands.js — loader for the two rendering islands (ADR 0003 concessions):
-// mermaid diagrams and KaTeX math. Both degrade without JS — mermaid source
-// stays a readable code block, TeX stays readable TeX — and the heavy
-// vendored libraries are fetched only when the current page actually
-// contains something to render. Re-scans after htmx swaps (hx-boost
-// navigation replaces #main without a full page load).
+// islands.js — reading room interactions and on-demand diagram and math
+// rendering. A boosted navigation replaces the page body, so mount the new
+// controls and rescan for diagrams and math after htmx swaps.
 (function () {
   "use strict";
 
@@ -132,6 +129,7 @@
           });
           // The scheme turned mid-run, while these were not yet drawn.
           if (mermaidTheme(at) !== theme) rethemeDiagrams();
+          reflowReader();
         });
     }).catch(function (err) {
       // Library failed to load — blocks stay readable source (the
@@ -242,6 +240,7 @@
           // Never evaluate \href and friends from org-authored content.
           trust: false,
         });
+        reflowReader();
       })
       .catch(function (err) {
         // Library failed to load — TeX stays readable source (the
@@ -256,6 +255,7 @@
     hydrateMaps(root);
     holdPaneMaps(root);
     wakeCopy(root);
+    root.querySelectorAll(".ask-reuse[hidden]").forEach(function (button) { button.hidden = false; });
   }
 
   // --- copy mark:// address (c) — #94 ----------------------------------
@@ -330,11 +330,104 @@
     copyAddress(b);
   });
 
+  // --- reading room navigation -------------------------------------------
+  // Keep the same anchors and keyboard bindings when the masthead narrows.
+  var narrowRoom = window.matchMedia("(max-width: 45rem)");
+  function placeNavLinks() {
+    var links = document.querySelector(".masthead .nav-links");
+    if (!links) return;
+    var menu = document.getElementById("library-options");
+    if (narrowRoom.matches) menu.prepend(links);
+    else if (menu.contains(links)) document.querySelector(".nav-search").before(links);
+  }
+  narrowRoom.addEventListener("change", placeNavLinks);
+
+  // The trail can outgrow even a wide window. Measure the actual typeset row,
+  // then offer the same links as a numbered list when they won't fit.
+  function fitTrail() {
+    var list = document.querySelector(".dock-trail");
+    if (!list || !list.parentElement.clientWidth) return;
+    var related = document.querySelector(".dock-related");
+    if (related) related.hidden = false;
+    if (!list.matches(":popover-open")) {
+      list.removeAttribute("popover");
+      if (list.scrollWidth > list.clientWidth) list.setAttribute("popover", "auto");
+    }
+    if (related) fitSuggestions(list.parentElement.querySelector(".dock-onward"), related);
+  }
+  // A short list can replace the button entirely. Otherwise keep Related
+  // and show up to two complete names in the space left by the trail.
+  function fitSuggestions(group, related) {
+    group.hidden = narrowRoom.matches;
+    if (group.hidden) return;
+    var links = Array.from(group.querySelectorAll(".preview-host"));
+    links.forEach(function (host) { host.hidden = false; });
+    var widths = links.map(function (host) {
+      var a = host.firstElementChild;
+      return a.scrollWidth > a.clientWidth ? Infinity : host.getBoundingClientRect().width;
+    });
+    var bounds = group.getBoundingClientRect();
+    var start = bounds.left + group.firstElementChild.getBoundingClientRect().width;
+    if (links.length <= 2 && !related.matches(":focus, :has(+ :popover-open)") &&
+        widths.reduce(function (a, b) { return a + b; }) <= related.getBoundingClientRect().right - start) {
+      related.hidden = true;
+      return;
+    }
+    var room = bounds.right - start, count = 0;
+    links.forEach(function (host, i) {
+      host.hidden = count >= 2 || widths[i] > room;
+      if (host.hidden) return;
+      room -= widths[i];
+      count++;
+    });
+    group.hidden = !count;
+  }
+
+  function mountNavigation() {
+    placeNavLinks();
+    var dock = document.querySelector("details.dock");
+    if (!dock) return;
+    // A reader who put the trail away should get the same space on the next
+    // page. Private browsing may disallow storage. The fold still works.
+    var key = "demarkus:trail-folded";
+    try { if (sessionStorage.getItem(key) === "1") dock.open = false; } catch (_) { /* use default */ }
+    dock.addEventListener("toggle", function () {
+      if (!dock.isConnected) return;
+      try {
+        if (dock.open) sessionStorage.removeItem(key);
+        else sessionStorage.setItem(key, "1");
+      } catch (_) { /* best effort */ }
+      if (dock.open) fitTrail();
+      showAllProgress();
+    });
+    var list = dock.querySelector(".dock-trail");
+    list.addEventListener("toggle", function () {
+      if (!list.matches(":popover-open")) { fitTrail(); return; }
+      var current = list.querySelector(".active");
+      list.scrollTop = current.offsetTop - (list.clientHeight - current.offsetHeight) / 2;
+    });
+    fitTrail();
+  }
+  function fitRoom() {
+    fitTrail();
+    showFocusedPane();
+    showAllProgress();
+  }
+  document.fonts.addEventListener("loadingdone", fitRoom);
+
+  // A keyboard shortcut can summon a dialog from inside a native popover.
+  // Lower the popover first and return focus to its still-visible button.
+  function dialogOpener(trigger) {
+    var opener = trigger || document.activeElement;
+    var menu = document.querySelector(".paper-menu:popover-open, .dock-trail:popover-open");
+    if (menu) {
+      if (!trigger || menu.contains(opener)) opener = menu.previousElementSibling;
+      menu.hidePopover();
+    }
+    return opener;
+  }
+
   // --- trail canvas ------------------------------------------------------
-  // The one piece of JS the trail engine needs (ADR 0005): new panes open
-  // at the right edge, so bring the focused pane into view after each
-  // render. htmx's own `show:` modifier is vertical-biased; this is the
-  // pre-agreed snippet. Everything else about the canvas is server state.
   // Horizontal-only, on the canvas scroller itself: scrollIntoView with a
   // pane taller than the viewport also aligned its top edge with the
   // viewport, scrolling the page down past the nav — the canvas's own
@@ -362,17 +455,40 @@
     var reader = document.querySelector(".reader-backdrop:not(.meta-backdrop) .reader-panel");
     return fragmentTarget(reader || document.querySelector(".pane.focused"), id);
   }
-  // The scroller is the reader's backdrop, a pane-scroll room's pane, or the
-  // page. A pane's sticky head covers its top, so the heading lands below it.
+  // A sticky head covers the top of its scroller, including in Reader.
+  function readingHead(view) {
+    return view.querySelector(":scope > .pane-head, :scope > .reader-panel > .reader-head");
+  }
+  function readingEdge(view) {
+    var head = readingHead(view);
+    return head ? view.getBoundingClientRect().top + head.getBoundingClientRect().height : 0;
+  }
   function showSection(id) {
     var target = sectionTarget(id);
-    if (!target) return;
+    if (target) scrollToSection(target);
+  }
+  function scrollToSection(target) {
     var pane = target.closest(".pane");
     var scroller = target.closest(".reader-backdrop") ||
       (document.body.classList.contains("pane-scroll") ? pane : document.scrollingElement);
-    var head = scroller === pane && pane.querySelector(":scope > .pane-head");
-    scroller.scrollTop += target.getBoundingClientRect().top - (head ? head.getBoundingClientRect().bottom : 0) -
-      parseFloat(getComputedStyle(target).scrollMarginTop);
+    if (scroller._book) {
+      var i = Array.prototype.findIndex.call(passageBlocks(scroller), function (block) { return block.contains(target); });
+      turnBook(scroller, bookColumn(scroller._book, target.getBoundingClientRect()), { index: i, offset: -10 });
+      return;
+    }
+    function align() {
+      scroller.scrollTop += target.getBoundingClientRect().top - readingEdge(scroller) -
+        parseFloat(getComputedStyle(target).scrollMarginTop);
+    }
+    align();
+    // WebKit can finish loading a page before its fonts. Realign after
+    // the text reflows, unless the reader has already moved on.
+    if (document.fonts.status === "loading") {
+      var top = scroller.scrollTop;
+      document.fonts.ready.then(function () {
+        if (target.isConnected && scroller.scrollTop === top) align();
+      });
+    }
   }
   // Same-document hash changes (in-page links, back/forward, the address bar)
   // to a section skip the browser's jump; "#", "#top" or an unknown id keep it.
@@ -463,6 +579,10 @@
     return pane.getAttribute("data-key") || "";
   }
   function savePositions() {
+    var reader = document.querySelector(".reader-backdrop");
+    if (reader && reader._pane && readerPosition(reader) !== reader._initialPosition) {
+      restorePassage(reader._pane, passageAt(reader));
+    }
     scrollPanes().forEach(function (p) {
       var k = paneKey(p);
       if (!k) return;
@@ -475,50 +595,69 @@
     keys.slice(0, Math.max(0, keys.length - positionsMax)).forEach(function (k) { delete positions[k]; });
     try { sessionStorage.setItem(positionsKey, JSON.stringify(positions)); } catch (err) { /* private mode: keep in memory */ }
   }
+  function restorePanePosition(pane) {
+    // A floor can be shorter than its saved position until catalogs load.
+    // Remember the clamped position so a reader's own scroll takes priority.
+    var reading = positions[paneKey(pane)], top = (reading && reading.top) || 0;
+    pane.scrollTop = top;
+    pane._restoreTop = pane.scrollTop < top ? pane.scrollTop : null;
+  }
   function restorePositions() {
-    scrollPanes().forEach(function (p) {
-      // Zero too: on load the browser's fragment jump may have moved a pane.
-      var reading = positions[paneKey(p)];
-      p.scrollTop = (reading && reading.top) || 0;
-    });
+    scrollPanes().forEach(restorePanePosition);
   }
   // E-reader furniture: a document pane's head reads "38% · 6 min left".
   // Only a document or listing body carries data-mark; a listing is not read.
   var wordsPerMinute = 230;
   function progressEl(pane) {
-    var body = pane.querySelector(".doc-body"), head = pane.querySelector(".pane-head");
+    var body = pane.querySelector(".doc-body"), head = readingHead(pane);
     if (!body || !head || !body.hasAttribute("data-mark") || body.querySelector(".listing")) return null;
     var el = head.querySelector(".pane-progress");
     if (!el) {
-      el = head.appendChild(document.createElement("span"));
+      var running = head.querySelector(".reader-running");
+      el = (running || head).appendChild(document.createElement("span"));
       el.className = "pane-progress";
       pane._words = (body.textContent.match(/\S+/g) || []).length;
+      if (running) pane.querySelector(".reader-estimate").textContent = readingMinutes(pane) + " min read";
     }
     return el;
   }
+  function readingMinutes(pane) {
+    return Math.max(1, Math.round(pane._words / wordsPerMinute));
+  }
   // done is null for a document that fits its pane: nothing to scroll through.
   function measureProgress(pane) {
+    if (pane._book) {
+      var last = pane._book.last;
+      return { minutes: readingMinutes(pane), done: last ? pane._book.page / last : null };
+    }
     var max = pane.scrollHeight - pane.clientHeight;
-    return { minutes: Math.max(1, Math.round(pane._words / wordsPerMinute)),
+    // Reader leaves white space below the last line.
+    if (pane.matches(".reader-backdrop")) {
+      max = pane.scrollTop + pane.querySelector(".doc-body").getBoundingClientRect().bottom -
+        pane.getBoundingClientRect().bottom;
+    }
+    return { minutes: readingMinutes(pane),
              done: max > 0 ? Math.min(1, pane.scrollTop / max) : null };
   }
   function timeLeft(progress) {
     if (progress.done === null) return progress.minutes + " min read";
-    var left = Math.round(progress.minutes * (1 - progress.done));
-    return left > 0 ? left + " min left" : "end";
+    if (percentRead(progress) === 100) return "end";
+    return Math.ceil(progress.minutes * (1 - progress.done)) + " min left";
   }
   function percentRead(progress) {
     return progress.done === null ? 100 : Math.round(progress.done * 100);
   }
   function progressText(progress) {
-    var left = timeLeft(progress);
-    return progress.done === null ? left : percentRead(progress) + "% \u00b7 " + left;
+    var percent = percentRead(progress);
+    if (progress.done === null || !percent) return progress.minutes + " min read";
+    return percent + "% \u00b7 " + timeLeft(progress);
   }
   function showProgress(pane, el) {
     el = el || progressEl(pane);
     if (!el) return;
     var text = progressText(measureProgress(pane));
     if (el.textContent !== text) el.textContent = text;
+    if (pane._outline) showReaderSection(pane);
   }
   // A collapsed document (spine.html) shows the reading it was left at: the
   // thumb index fills to it, and the peek marks the section the reader is in.
@@ -543,20 +682,29 @@
   }
   // Every span is added before any pane is measured: one layout, not one each.
   function showAllProgress() {
-    var panes = Array.prototype.slice.call(scrollPanes()), els = panes.map(progressEl);
+    var panes = Array.from(scrollPanes());
+    var reader = document.querySelector(".reader-backdrop:not(.meta-backdrop)");
+    if (reader) panes.push(reader);
+    var els = panes.map(progressEl);
     panes.forEach(function (p, i) { if (els[i]) showProgress(p, els[i]); });
   }
-  var progressFrame = null;
   document.addEventListener("scroll", function (e) {
-    var pane = e.target.closest && e.target.closest("body.pane-scroll .pane");
-    if (!pane || progressFrame) return;
-    progressFrame = requestAnimationFrame(function () { progressFrame = null; showProgress(pane); });
+    var pane = e.target.closest && e.target.closest("body.pane-scroll .pane, .reader-backdrop");
+    if (pane && pane._restoreTop != null && pane.scrollTop !== pane._restoreTop) pane._restoreTop = null;
+    if (!pane || pane._progressFrame) return;
+    pane._progressFrame = requestAnimationFrame(function () { pane._progressFrame = null; showProgress(pane); });
   }, { capture: true, passive: true });
   // Saved before a page swap, restored on settle (below): settle runs inside
   // the view transition, before the new state is captured, so no jump.
   document.addEventListener("htmx:before:swap", function (e) {
     if (e.detail && e.detail.ctx && e.detail.ctx.target === document.body) {
       savePositions();
+      // A spine has no textarea. Keep the last draft in memory until the
+      // conversation leaves the trail or the reader starts a new one.
+      var source = e.detail.ctx.sourceElement;
+      var box = document.querySelector(".ask-input");
+      if (source && source.closest && source.closest(".ask-reset")) askDraft = "";
+      else if (box) askDraft = box.value;
       stopGraph();
       releaseBackground();
       endPan(false);
@@ -565,25 +713,8 @@
   });
   window.addEventListener("pagehide", savePositions);
 
-  // ADR 0003 concession: the ask form clears once its answer is swapped in
-  // (after:swap, so a failed ask keeps the question). A listener rather than
-  // an hx-on attribute: the page CSP forbids the eval'd script hx-on needs.
-  document.addEventListener("htmx:after:swap", function (e) {
-    var el = e.target;
-    if (el instanceof Element && el.matches("form.ask-form")) el.reset();
-  });
-
-  // Click engagement: clicking into a pane moves the VISUAL attention cue
-  // only — never the URL focus (re-focusing would collapse the panes to its
-  // right; the dock is the backtrack mechanism). Purely presentational: a
-  // CSS class, no fetch, no URL change, gone on the next server render —
-  // the same spirit as the graph hover-highlight above. Interactive targets
-  // (links, the ask bar) keep their own behavior; the ask bar lights its
-  // pane via :focus-within regardless.
-  // ADR 0003 concession: bespoke JS beyond htmx attributes, justified as
-  // presentational-only — a class toggle with no fetch, no URL change, no
-  // client state; htmx attributes cannot express click-scoped CSS toggling,
-  // and the no-JS room keeps the server-truth focus marker.
+  // A click highlights the pane locally. Changing URL focus would collapse
+  // the panes to its right. Links and form controls keep their own behavior.
   document.addEventListener("click", function (e) {
     var pane = e.target.closest && e.target.closest(".pane.body, .pane.focused");
     if (!pane) return;
@@ -592,11 +723,322 @@
     pane.classList.add("engaged");
   });
 
+  // Both views share the same history. Keep the selection, open names and
+  // sort order local to this copy of Details, including when Reader is open.
+  document.addEventListener("click", function (e) {
+    var button = e.target.closest && e.target.closest(".contributor-list button");
+    if (!button) return;
+    var list = button.closest(".contributor-list");
+    var timeline = list.querySelector(".credit-timeline");
+    if (button.matches(".credit-retry")) {
+      var section = list.closest(".contributors");
+      section.querySelector("summary").focus({ preventScroll: true });
+      section.querySelector(".contributor-body").textContent = "Checking editions…";
+      section.dispatchEvent(new Event("retrycredits"));
+    } else if (button.matches(".credit-sort")) {
+      timeline.replaceChildren(...Array.from(timeline.children).reverse());
+      timeline.scrollTop = 0;
+      var oldest = timeline.toggleAttribute("data-oldest");
+      button.querySelector("span").textContent = oldest ? "Oldest first" : "Newest first";
+    } else if (button.hasAttribute("data-credit-view")) {
+      list.querySelectorAll("[data-credit-view]").forEach(function (choice) {
+        choice.setAttribute("aria-pressed", String(choice === button));
+      });
+      timeline.hidden = button.dataset.creditView !== "timeline";
+      list.querySelector(".credit-overview").hidden = !timeline.hidden;
+      var sort = list.querySelector(".credit-sort");
+      if (sort) sort.hidden = timeline.hidden;
+    }
+  });
+
   // --- reader overlay (R4) -----------------------------------------------
-  // The overlay is pure URL state (?reader=i): the ✕, the backdrop scrim,
-  // and browser Back all close it server-side. Esc is the expected reader
-  // gesture; rather than pull in _hyperscript for one keybinding, click the
-  // close link (hx-boost intercepts the bubbled click, so it stays a swap).
+  function readerPosition(view) {
+    return view._book ? view._book.mark : view.scrollTop;
+  }
+  // Rows and list items wrap independently. A fraction of the entire
+  // index or table can move by several lines when its width changes.
+  function passageBlocks(view) {
+    return view.querySelector(".doc-body").querySelectorAll(
+      ":scope > :not(ul, ol, table), :scope > :is(ul, ol) li, :scope > table > * > tr");
+  }
+  function passageBox(blocks, i) {
+    var box = blocks[i].getBoundingClientRect();
+    // A parent item's box also contains the entire nested list.
+    var next = blocks[i + 1];
+    if (next && blocks[i].contains(next)) box.height = next.getBoundingClientRect().top - box.top;
+    return box;
+  }
+  // Both switching views and changing type reflow the article. Match the
+  // first visible block and the fraction read within it across layouts.
+  function passageAt(from) {
+    if (from._book) return from._book.mark;
+    if (from.scrollTop <= 0) return null;
+    var blocks = passageBlocks(from);
+    var edge = readingEdge(from);
+    for (var i = 0; i < blocks.length; i++) {
+      var box = passageBox(blocks, i);
+      if (!box.height || box.bottom <= edge + 12) continue;
+      return { index: i, offset: edge - box.top, height: box.height };
+    }
+    return { index: blocks.length };
+  }
+  function restorePassage(to, place) {
+    if (to._book) {
+      turnBook(to, passageColumn(to, place), place);
+      return;
+    }
+    if (!place) { to.scrollTop = 0; return; }
+    var blocks = passageBlocks(to);
+    if (!blocks[place.index]) { to.scrollTop = to.scrollHeight; return; }
+    var target = passageBox(blocks, place.index), offset = place.offset;
+    if (offset > 0) offset *= target.height / place.height;
+    // WebKit truncates fractional offsets. Round once so repeated type
+    // changes don't walk the same paragraph down the page.
+    to.scrollTop = Math.round(to.scrollTop + target.top - readingEdge(to) + offset);
+  }
+
+  // Each pair of CSS columns is a spread. Work in zero-based columns
+  // and keep a passage for the next reflow or return to the trail.
+  var bookRoom = window.matchMedia("(min-width: 64rem) and (min-height: 32rem)");
+  function bookColumn(book, rect) {
+    var x = book.flow.scrollLeft + rect.left - book.flow.getBoundingClientRect().left;
+    return Math.floor(x / book.step);
+  }
+  // A horizontally scrolled cell can lie several columns away from the
+  // page it belongs to. Use its table for the page coordinate.
+  function pageBlock(element) {
+    return element.closest("table") || element;
+  }
+  // A paragraph can start near the foot of a page and continue over
+  // several columns. Its fragments need not be equal in height.
+  function passageColumn(reader, place) {
+    if (!place) return 0;
+    var block = passageBlocks(reader)[place.index];
+    if (!block) return reader._book.last;
+    var rects = pageBlock(block).getClientRects(), height = 0, part = 0;
+    if (!rects.length) return 0;
+    if (place.offset > 0) {
+      for (var j = 0; j < rects.length; j++) height += rects[j].height;
+      var offset = height * place.offset / place.height;
+      while (part + 1 < rects.length && offset >= rects[part].height) offset -= rects[part++].height;
+    }
+    return bookColumn(reader._book, rects[part]);
+  }
+  function measureBook(reader) {
+    var flow = reader.querySelector(".pane-cols");
+    var step = (flow.getBoundingClientRect().width + parseFloat(getComputedStyle(flow).columnGap)) / 2;
+    var book = { flow: flow, step: step };
+    book.count = bookColumn(book, reader.querySelector(".reader-end").getBoundingClientRect()) + 1;
+    book.last = 2 * Math.floor((book.count - 1) / 2);
+    return book;
+  }
+  function bookPassage(reader) {
+    var book = reader._book, blocks = passageBlocks(reader);
+    if (!book.page) return null;
+    var left = book.flow.getBoundingClientRect().left;
+    for (var i = 0; i < blocks.length; i++) {
+      var rects = pageBlock(blocks[i]).getClientRects();
+      if (!rects.length || rects[rects.length - 1].left < left) continue;
+      if (blocks[i + 1] && blocks[i].contains(blocks[i + 1]) && blocks[i + 1].getBoundingClientRect().left < left) continue;
+      var height = 0, offset = 0;
+      for (var j = 0; j < rects.length; j++) {
+        height += rects[j].height;
+        if (rects[j].left < left) offset += rects[j].height;
+      }
+      return { index: i, offset: offset, height: height };
+    }
+    return { index: blocks.length };
+  }
+  function turnBook(reader, column, place) {
+    var book = reader._book, nav = reader.querySelector(".reader-pages");
+    book.page = Math.max(0, Math.min(book.last, 2 * Math.floor(column / 2)));
+    book.flow.scrollLeft = Math.round(book.step * book.page);
+    book.mark = place === undefined ? bookPassage(reader) : place;
+    nav.querySelector('[value="-1"]').disabled = book.page === 0;
+    nav.querySelector('[value="1"]').disabled = book.page === book.last;
+    var pages = String(book.page + 1);
+    if (book.page + 1 < book.count) pages += "–" + (book.page + 2);
+    nav.querySelector("output").value = pages + " of " + book.count;
+    showProgress(reader);
+  }
+  function movePages(reader, delta) {
+    var book = reader._book;
+    if (book && book.page + delta >= 0 && book.page + delta <= book.last) turnBook(reader, book.page + delta);
+  }
+  document.addEventListener("keydown", function (e) {
+    if (e.metaKey || e.ctrlKey || e.altKey || typingIn(e)) return;
+    var delta = { ArrowLeft: -2, ArrowRight: 2, PageUp: -2, PageDown: 2 }[e.key];
+    if (e.key === " " && e.target.closest && !e.target.closest("button, summary")) delta = e.shiftKey ? -2 : 2;
+    if (!delta) return;
+    var reader = document.querySelector(".reader-backdrop:not([inert])");
+    if (!reader || !reader._book || reader.querySelector(":popover-open")) return;
+    e.preventDefault();
+    // WebKit can focus the scrollable table without scrolling it on
+    // arrow keys. Leave some overlap so the reader can follow a row.
+    var table = e.target.closest && e.target.closest("table[tabindex]");
+    if (table && e.key.startsWith("Arrow") && table.scrollWidth > table.clientWidth) {
+      table.scrollLeft += Math.sign(delta) * table.clientWidth * .8;
+    } else if (table && !e.key.startsWith("Arrow") && table.scrollHeight > table.clientHeight) {
+      table.scrollTop += Math.sign(delta) * table.clientHeight * .8;
+    } else movePages(reader, delta);
+  });
+  function mountPageTurns(reader) {
+    reader.querySelector(".reader-pages").addEventListener("click", function (e) {
+      var button = e.target.closest("button");
+      if (button) movePages(reader, 2 * Number(button.value));
+    });
+    // Keyboard focus can travel to a link on a page outside the spread.
+    reader.querySelector(".pane-cols").addEventListener("focusin", function (e) {
+      var book = reader._book;
+      if (!book) return;
+      var page = bookColumn(book, pageBlock(e.target).getBoundingClientRect());
+      if (page < book.page || page > book.page + 1) turnBook(reader, page);
+    });
+    // Treat a trackpad gesture and its momentum as one page turn.
+    var lastWheel = 0, distance = 0, turned = false;
+    reader.addEventListener("wheel", function (e) {
+      if (!reader._book || e.ctrlKey || e.target.closest(".paper-menu, pre, table[tabindex]")) return;
+      if (e.timeStamp - lastWheel > 175) { distance = 0; turned = false; }
+      lastWheel = e.timeStamp;
+      distance += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (turned || Math.abs(distance) < (e.deltaMode ? 1 : 36)) return;
+      turned = true;
+      movePages(reader, 2 * Math.sign(distance));
+    }, { passive: true });
+  }
+
+  // The settings follow the reader across documents, outside the trail URL.
+  var typeKey = "demarkus:reader", typeSize = 20, lineWidth = "standard", layout = "single";
+  try {
+    var prefs = JSON.parse(localStorage.getItem(typeKey));
+    if (prefs && Number.isInteger(prefs.size) && prefs.size >= 15 && prefs.size <= 28) typeSize = prefs.size;
+    if (prefs && ["narrow", "standard", "wide"].includes(prefs.width)) lineWidth = prefs.width;
+    if (prefs && prefs.layout === "book") layout = "book";
+  } catch (_) { /* use the defaults when storage is unavailable */ }
+
+  function mountReaderType(reader) {
+    var panel = reader.querySelector(".reader-panel"), menu = reader.querySelector(".reader-type");
+    // The masthead is inert. Reuse its one scheme form and pending choice.
+    var scheme = document.querySelector(".masthead form.scheme");
+    if (scheme) menu.appendChild(scheme);
+    mountPageTurns(reader);
+    function typeset() {
+      panel.style.setProperty("--reader-size", typeSize / 16 + "rem");
+      panel.dataset.width = lineWidth;
+      panel.dataset.layout = bookRoom.matches ? layout : "single";
+      menu.querySelector(".reader-layout").hidden = !bookRoom.matches;
+      reader._book = panel.dataset.layout === "book" ? measureBook(reader) : null;
+      panel.querySelectorAll(".doc-body table").forEach(function (table) {
+        if (reader._book && (table.scrollWidth > table.clientWidth || table.scrollHeight > table.clientHeight)) {
+          table.tabIndex = 0;
+        } else table.removeAttribute("tabindex");
+      });
+      menu.querySelector("output").value = typeSize;
+      menu.querySelector('[value="-1"]').disabled = typeSize === 15;
+      menu.querySelector('[value="1"]').disabled = typeSize === 28;
+      menu.querySelectorAll(".reader-width button, .reader-layout button").forEach(function (button) {
+        button.setAttribute("aria-pressed", String(button.value === lineWidth || button.value === layout));
+      });
+    }
+    typeset();
+    // Keep one reference across consecutive adjustments, even if a wider
+    // measure briefly puts the passage too close to the bottom to align.
+    var place, lastPosition;
+    function reflow() {
+      if (readerPosition(reader) !== lastPosition) place = passageAt(reader);
+      typeset();
+      restorePassage(reader, place);
+      lastPosition = readerPosition(reader);
+      showProgress(reader);
+    }
+    menu.addEventListener("beforetoggle", function () { lastPosition = undefined; });
+    menu.addEventListener("click", function (e) {
+      var button = e.target.closest(".reader-size button, .reader-width button, .reader-layout button");
+      if (!button) return;
+      if (button.closest(".reader-size")) typeSize += Number(button.value);
+      else if (button.closest(".reader-layout")) layout = button.value;
+      else lineWidth = button.value;
+      reflow();
+      try { localStorage.setItem(typeKey, JSON.stringify({ size: typeSize, width: lineWidth, layout: layout })); }
+      catch (_) { /* keep the choice for this page */ }
+    });
+    reader._reflow = function () {
+      if (layout === "book") { reflow(); return; }
+      menu.querySelector(".reader-layout").hidden = !bookRoom.matches;
+      showProgress(reader);
+    };
+    // Images without intrinsic dimensions can change the page count.
+    reader.querySelector(".doc-body").addEventListener("load", reader._reflow, true);
+  }
+  function reflowReader() {
+    var reader = document.querySelector(".reader-backdrop");
+    if (reader && reader._reflow) reader._reflow();
+  }
+  window.addEventListener("resize", reflowReader);
+  // WebKit can update the media query after it dispatches resize.
+  bookRoom.addEventListener("change", reflowReader);
+  document.fonts.addEventListener("loadingdone", reflowReader);
+
+  // Use the headings in this copy of the article. The same ids also
+  // exist in the inert pane underneath it.
+  function mountReaderContents(reader, doc) {
+    var menu = reader.querySelector(".reader-contents");
+    var headings = doc.querySelectorAll(":scope > h1:first-child, h2, h3");
+    reader._outline = Array.from(headings, function (heading, index) {
+      var title = heading.cloneNode(true);
+      title.querySelectorAll(".copy-anchor, .preview-card").forEach(function (el) { el.remove(); });
+      var link = menu.appendChild(document.createElement("a"));
+      link.textContent = title.textContent.trim();
+      link.href = location.href.split("#")[0] + (index && heading.id ? "#" + encodeURIComponent(heading.id) : "");
+      if (heading.matches("h3")) link.className = "subsection";
+      link.addEventListener("click", function (e) {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        menu.hidePopover();
+        history.replaceState(history.state, "", link.href);
+        if (index) scrollToSection(heading);
+        else restorePassage(reader, null);
+        showReaderSection(reader);
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      });
+      return { heading: heading, link: link };
+    });
+    menu.previousElementSibling.hidden = headings.length < 2;
+    menu.addEventListener("toggle", function () {
+      if (menu.matches(":popover-open") && reader._section) {
+        var active = reader._section.link;
+        menu.scrollTop = active.offsetTop - (menu.clientHeight - active.offsetHeight) / 2;
+      }
+    });
+  }
+  function showReaderSection(reader) {
+    var sections = reader._outline, edge = readingEdge(reader), book = reader._book;
+    // Long outlines only need a handful of layout reads per frame.
+    var low = 0, high = sections.length;
+    while (low + 1 < high) {
+      var mid = (low + high) >> 1;
+      var rect = sections[mid].heading.getBoundingClientRect();
+      var page = book && bookColumn(book, rect);
+      if (book ? page < book.page || (page === book.page && rect.top <= edge + 65) : rect.top <= edge + 48) low = mid;
+      else high = mid;
+    }
+    // A short final section can never reach the top. At the bottom
+    // prefer the selected heading if visible, otherwise the last one.
+    if (book || reader.scrollTop + reader.clientHeight >= reader.scrollHeight - 1) {
+      var selected = sections.findIndex(function (section) { return section.link.hash && section.link.hash === location.hash; });
+      if (selected >= low && (!book || bookColumn(book, sections[selected].heading.getBoundingClientRect()) <= book.page + 1)) low = selected;
+      else if (!book && reader.scrollTop > 0) low = sections.length - 1;
+    }
+    reader.querySelector(".reader-running").classList.toggle("visible",
+      book ? book.page > 0 : sections[0].heading.getBoundingClientRect().bottom <= edge);
+    if (reader._section === sections[low]) return;
+    if (reader._section) reader._section.link.removeAttribute("aria-current");
+    reader._section = sections[low];
+    reader._section.link.setAttribute("aria-current", "location");
+    reader.querySelector(".reader-section").textContent = reader._section.link.textContent;
+  }
+
   // A page swap replaces both the panel and its trigger. Recover the opener
   // by its URL so Escape returns to the right pane, even in a long trail.
   var readerReturn = "";
@@ -606,6 +1048,19 @@
       readerReturn = location.href.split("#")[0];
       isolate(reader);
       reader.querySelector(".reader-panel").focus({ preventScroll: true });
+      var doc = reader.querySelector(".doc-body[data-mark]");
+      if (!doc) return; // Details has no article.
+      if (reader.querySelector(".reader-tools")) {
+        mountReaderType(reader);
+        mountReaderContents(reader, doc);
+      }
+      reader._pane = Array.prototype.find.call(scrollPanes(), function (pane) {
+        return pane.querySelector(".doc-body").dataset.mark === doc.dataset.mark;
+      });
+      if (!location.hash) restorePassage(reader, reader._pane ? passageAt(reader._pane) : null);
+      else if (reader._book) turnBook(reader, 0);
+      reader._initialPosition = readerPosition(reader);
+      showProgress(reader);
     } else if (readerReturn) {
       var link = Array.from(document.querySelectorAll("a.reader-link")).find(function (a) { return a.href === readerReturn; });
       readerReturn = "";
@@ -613,23 +1068,30 @@
     }
   }
   document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape" || shown(palette())) return;
-    var close = document.querySelector(".reader-panel a.reader-close");
-    if (close) close.click();
+    if (e.repeat || (e.key !== "r" && e.key !== "Escape") || shown(palette()) || openOverlay()) return;
+    var menu = e.key === "Escape" && document.querySelector(".reader-head :popover-open");
+    if (menu) {
+      e.preventDefault();
+      menu.hidePopover();
+      menu.previousElementSibling.focus({ preventScroll: true });
+      return;
+    }
+    var link = document.querySelector(".reader-panel a.reader-close");
+    if (bareKey(e, "r")) {
+      if (document.querySelector(".meta-backdrop")) return;
+      link = link || document.querySelector(".pane.focused a[aria-keyshortcuts='r']");
+    } else if (e.key !== "Escape") return;
+    if (link) { e.preventDefault(); link.click(); }
   });
 
   // --- command palette (⌃K) — ADR 0006 §3 -------------------------------
-  // The palette is server-rendered (templates/palette.html) and its results
-  // come from htmx (GET /palette → HTML fragment). This is only the keyboard
-  // glue ADR 0003 sanctions as the interaction layer: toggle the overlay and
-  // move an arrow selection. No fetch, no JSON, no client state — and it
-  // degrades to the /search link the nav already points at.
+  // htmx loads the results from /palette. Keep keyboard selection local.
   function palette() { return document.getElementById("palette"); }
   function openPalette(trigger) {
     var p = palette();
     if (!p) return;
     hideOverlay(openOverlay());
-    p._restoreFocus = trigger || document.activeElement;
+    p._restoreFocus = dialogOpener(trigger);
     isolate(p);
     p.hidden = false;
     var input = document.getElementById("palette-input");
@@ -724,10 +1186,15 @@
     var r = el._restoreFocus;
     if (r && r.isConnected && r.focus) r.focus({ preventScroll: true });
   }
+  // A heading in an earlier pane can have the same id. Only a top-level
+  // backdrop can take focus while the rest of the room is inert.
+  function graphBackdrop(selector) {
+    return document.querySelector("body > .graph-backdrop" + selector);
+  }
   function showOverlay(el, restore) {
     if (!el) return;
     var previous = openOverlay();
-    var returnTo = previous ? previous._restoreFocus : restore || document.activeElement;
+    var returnTo = previous ? previous._restoreFocus : dialogOpener(restore);
     if (previous && previous !== el) { hideOverlay(previous); finishHide(previous); }
     isolate(el);
     clearTimeout(el._closing); // re-summoned mid-fade: keep it open
@@ -770,8 +1237,15 @@
       e.preventDefault(); e.stopPropagation(); hideOverlay(overlay); return;
     }
     if (e.key !== "Tab") return;
-    if (!overlay) overlay = shown(palette()) ? palette() : document.querySelector(".reader-panel");
+    if (!overlay) overlay = shown(palette()) ? palette() :
+      document.querySelector(".reader-head :popover-open") || document.querySelector(".reader-panel");
     if (!overlay) return;
+    if (document.activeElement.matches(".reader-panel .doc-body [tabindex='-1']")) return;
+    if (overlay.matches(".reader-contents") && !overlay.contains(document.activeElement)) {
+      e.preventDefault();
+      overlay.querySelector("[aria-current]").focus();
+      return;
+    }
     var stops = Array.from(overlay.querySelectorAll("a[href], button, input, summary, [tabindex]"))
       .filter(function (el) { return el.getAttribute("tabindex") !== "-1" && !el.disabled && el.getClientRects().length; });
     var index = stops.indexOf(document.activeElement);
@@ -884,11 +1358,9 @@
   }
 
   // --- graph overlay (g) — ADR 0006 §4 ----------------------------------
-  // The overlay is server-rendered (templates/graph-overlay); this is the
-  // summon/dismiss glue ADR 0003 sanctions. Node clicks are plain trail links,
-  // so navigating dismisses it. Degrades: the margin "graph" link is a real /g/
-  // permalink; we only intercept it on the canvas (where the overlay exists).
-  function graphOverlay() { return document.getElementById("graph-overlay"); }
+  // Only intercept the graph permalink on a canvas with an overlay.
+  // Following a node's trail link dismisses the overlay on navigation.
+  function graphOverlay() { return graphBackdrop("#graph-overlay"); }
   function openGraph(restore) { showOverlay(graphOverlay(), restore); }
   function closeGraph() { hideOverlay(graphOverlay()); }
   document.addEventListener("click", function (e) {
@@ -946,7 +1418,7 @@
       base: state && state.base.slice(), box: state && curBox(svg).slice() };
     g.overlay._loading = true;
     g.canvas.setAttribute("aria-busy", "true");
-    window.htmx.ajax("GET", node.getAttribute("data-recenter"), g.canvas).then(function () {
+    loadFragment(node.getAttribute("data-recenter"), g.canvas).then(function () {
       if (g.canvas.firstElementChild === original) throw new Error("graph response was not rendered");
       var walk = g.overlay._walk = g.overlay._walk || [];
       walk.push(step);
@@ -997,14 +1469,39 @@
     stepBack(g.overlay._walk.length - 1);
   });
 
+  // htmx queues by source (default: body). Give each fragment its own
+  // queue so simultaneous card restores and map switches stay independent.
+  function loadFragment(url, target) {
+    return window.htmx.ajax("GET", url, { source: target, target: target });
+  }
+
   // --- world-map overlay (m) — ADR 0006 §5 ------------------------------
   // Same overlay chrome as the graph, but lazy: the SVG is htmx-loaded into
   // #map-canvas on summon (the map needs a catalog read, so an unopened map
   // costs nothing). Node clicks are trail links → navigating dismisses it.
-  function mapOverlay() { return document.getElementById("map-overlay"); }
+  function mapOverlay() { return graphBackdrop("#map-overlay"); }
   function openMap(restore) {
     var m = mapOverlay();
     if (!m) return;
+    // A card or document can point outside the focused world. Keep the
+    // original shell for the nav and m. Switching worlds replaces the canvas
+    // so a late response, filter or camera can never leak into the new map.
+    var world = restore && restore.dataset.mapWorld;
+    var shell = m._shell || m;
+    var url = world ? restore.getAttribute("href") + "?overlay=1" : shell.dataset.mapUrl;
+    if (!url) return;
+    if (m.dataset.mapUrl !== url) {
+      var next = shell.cloneNode(true);
+      next._shell = shell;
+      next.inert = false;
+      next.dataset.mapUrl = url;
+      if (world) next.querySelector(".graph-title").textContent = world;
+      m.replaceWith(next);
+      m = next;
+      pendingReveal = "";
+    } else if (!m._shell) {
+      m._shell = m.cloneNode(true);
+    }
     showOverlay(m, restore);
     loadMap(m);
   }
@@ -1018,13 +1515,15 @@
     canvas.removeAttribute("data-error");
     canvas.setAttribute("aria-busy", "true");
     var url = overlay.dataset.mapUrl || overlay.dataset.universeUrl;
-    window.htmx.ajax("GET", url, canvas).then(function () {
+    loadFragment(url, canvas).then(function () {
+      if (!canvas.isConnected) return;
       if (canvas.firstElementChild === original || !canvas.querySelector("svg, .floor-empty")) {
         throw new Error("graph response was not rendered");
       }
       overlay._loaded = true;
       if (shown(overlay)) watchGraph(overlay); // from the new drawing's stamp
     }).catch(function (err) {
+      if (!canvas.isConnected) return;
       console.warn("map unavailable:", err);
       canvas.setAttribute("data-error", "Graph unavailable. Use Refresh to try again.");
       overlay.querySelector(".graph-foot").textContent = "Could not load the graph. Use Refresh to try again.";
@@ -1052,7 +1551,7 @@
     if (svg && e.key === "0") { e.preventDefault(); resetBox(svg); return; }
     if (e.key !== "m") return;
     var p = palette();
-    if ((p && !p.hidden) || !m) return;
+    if ((p && !p.hidden) || !m || (!shown(m) && !(m._shell || m).dataset.mapUrl)) return;
     e.preventDefault();
     shown(m) ? closeMap() : openMap();
   });
@@ -1063,7 +1562,7 @@
   // topology gets real estate as worlds multiply. No summon hotkey — the trigger
   // lives only on the floor pane (the landing). Degrades: with JS off the link
   // is a real ?view=map that renders the map inline on the floor pane.
-  function universeOverlay() { return document.getElementById("universe-overlay"); }
+  function universeOverlay() { return graphBackdrop("#universe-overlay"); }
   function openUniverse(restore) {
     var u = universeOverlay();
     if (!u) return;
@@ -1086,7 +1585,7 @@
   // the SVG (not a clone: mermaid's marker ids must stay unique) into the
   // overlay canvas, where the shared camera gives it zoom and pan; once the
   // overlay has faded, the SVG goes home at fit.
-  function diagramOverlay() { return document.getElementById("diagram-overlay"); }
+  function diagramOverlay() { return graphBackdrop("#diagram-overlay"); }
   function dressDiagram(holder) {
     var proto = document.getElementById("diagram-pop-proto");
     if (!proto) return;
@@ -1139,7 +1638,301 @@
     box ? box.focus() : door.click();
   });
 
+  // Track every occurrence of a given pane in trail order, including
+  // spines. Only carry forward choices for panes still on this trail.
+  var paneChoices = new Map();
+  function mountPaneChoices() {
+    var next = new Map();
+    document.querySelectorAll('.canvas > .pane:is([data-kind="u"], [data-kind="v"])').forEach(function (pane, index) {
+      var key = pane.dataset.kind + "/" + pane.dataset.key;
+      var previous = paneChoices.get(key);
+      var state = (previous && previous.shift()) || {};
+      var list = pane.querySelector(".worlds"), tools = pane.querySelector(".pulse-tools");
+      if (list) state.worlds = mountWorlds(list, index, state.worlds);
+      if (tools) state.filter = mountActivity(tools, state.filter);
+      if (!next.has(key)) next.set(key, []);
+      next.get(key).push(state);
+    });
+    paneChoices = next;
+  }
+
+  // --- world cards ----------------------------------------------------
+  // Keep only the choices while the floor stays on the trail. The server
+  // supplies fresh, trail-aware links each time the canvas is rebuilt.
+  var worldPageSize = 5;
+  function mountWorlds(list, index, previous) {
+    var selections = new Map();
+    list.querySelectorAll(".world-explore").forEach(function (toggle, order) {
+      var card = toggle.closest(".world-card"), name = toggle.dataset.world;
+      var saved = previous && previous.get(name);
+      var state = saved || { open: false, section: "", query: "", page: 0 };
+      selections.set(name, state);
+      var inside = card.querySelector(".world-inside"), results = inside.querySelector(".world-catalog");
+      inside.id = "world-contents-" + index + "-" + order;
+      toggle.setAttribute("aria-controls", inside.id);
+      function expand(open, restoring) {
+        state.open = open;
+        toggle.setAttribute("aria-expanded", String(open));
+        toggle.firstElementChild.textContent = open ? "Collapse" : "Explore";
+        inside.hidden = !open;
+        if (open && !results.firstElementChild) loadWorldCard(toggle, inside, state, restoring);
+        else if (open) revealWorldCard(card);
+      }
+      card.onclick = function (e) {
+        var button = e.target.closest("button");
+        if (!button) return;
+        if (button === toggle) expand(!state.open);
+        if (button.matches(".world-more, .world-retry")) {
+          toggle.focus({ preventScroll: true });
+          expand(true);
+        }
+      };
+      card.onkeydown = function (e) {
+        if (e.key !== "Escape" || !state.open || e.defaultPrevented || e.isComposing) return;
+        e.preventDefault();
+        if (e.target.matches("input") && e.target.value) {
+          e.target.value = "";
+          e.target.dispatchEvent(new Event("input"));
+          return;
+        }
+        expand(false);
+        toggle.focus();
+      };
+      expand(state.open, true);
+    });
+    return selections;
+  }
+
+  // Make room for a newly expanded card without moving another pane,
+  // scrolling the masthead away or pushing the collapse control offscreen.
+  function revealWorldCard(card) {
+    var pane = card.closest("body.pane-scroll .pane");
+    if (!pane) return;
+    var rect = card.getBoundingClientRect(), view = pane.getBoundingClientRect();
+    var move = Math.min(rect.bottom - view.bottom + 8, rect.top - readingEdge(pane) - 10);
+    if (rect.top < view.bottom && move > 0) pane.scrollTop += move;
+  }
+
+  function loadWorldCard(toggle, inside, state, restoring) {
+    if (inside.hasAttribute("aria-busy")) return;
+    var target = inside.querySelector(".world-catalog"), note = inside.querySelector(".world-summary");
+    var retry = inside.querySelector(".world-retry"), pane = inside.closest(".pane");
+    inside.setAttribute("aria-busy", "true");
+    retry.hidden = true;
+    note.hidden = false;
+    note.textContent = "Loading contents…";
+    loadFragment(toggle.dataset.contentsUrl, target).then(function () {
+      if (!inside.isConnected) return;
+      var contents = target.querySelector(".world-contents");
+      if (!contents) throw new Error("Missing world contents");
+      note.hidden = true;
+      browseWorld(contents, state);
+      if (!state.open) return;
+      if (!restoring) revealWorldCard(inside.closest(".world-card"));
+      else if (pane.scrollTop === pane._restoreTop) restorePanePosition(pane);
+    }).catch(function () {
+      if (!inside.isConnected) return;
+      target.replaceChildren();
+      note.hidden = false;
+      note.textContent = "Couldn’t load this world’s contents.";
+      retry.hidden = false;
+    }).finally(function () { inside.removeAttribute("aria-busy"); });
+  }
+
+  function browseWorld(contents, state) {
+    var input = contents.querySelector("input");
+    if (!input) return;
+    var groups = Array.from(contents.querySelectorAll("[data-section]"));
+    var rows = Array.from(contents.querySelectorAll(".world-result"));
+    var pages = contents.querySelector(".world-pages"), browse = contents.querySelector(".world-browse");
+    var prev = pages.querySelector(".world-prev"), next = pages.querySelector(".world-next");
+    // Take the original labels once. A preview's text never changes a match.
+    var titles = rows.map(function (row) { return row.textContent.toLowerCase(); });
+    if (!groups.some(function (g) { return g.dataset.section === state.section; })) state.section = "";
+    input.value = state.query;
+    function show() {
+      var terms = state.query.trim().toLowerCase().split(/\s+/);
+      // Show how many matches each section offers even while one is selected.
+      var counts = new Map();
+      var matches = rows.filter(function (row, i) {
+        if (!terms.every(function (term) { return titles[i].includes(term); })) return false;
+        var section = row.dataset.group;
+        counts.set(section, (counts.get(section) || 0) + 1);
+        counts.set("", (counts.get("") || 0) + 1);
+        return !state.section || state.section === section;
+      });
+      groups.forEach(function (button) {
+        var key = button.dataset.section, active = key === state.section;
+        button.lastElementChild.textContent = counts.get(key) || 0;
+        button.disabled = !!key && !active && !counts.has(key);
+        button.setAttribute("aria-pressed", String(active));
+        if (!active) return;
+        browse.href = button.dataset.open;
+        browse.textContent = !state.section ? "Browse all →" : state.section === "/" ? "Open root →" : "Open section →";
+      });
+      var count = matches.length;
+      state.page = Math.max(0, Math.min(state.page, Math.ceil(count / worldPageSize) - 1));
+      var first = state.page * worldPageSize, end = Math.min(first + worldPageSize, count);
+      var pageRows = new Set(matches.slice(first, end));
+      rows.forEach(function (row) {
+        var hide = !pageRows.has(row);
+        if (row.hidden !== hide) row.hidden = hide;
+      });
+      contents.querySelector(".world-no-match").hidden = count !== 0;
+      pages.hidden = !count;
+      pages.querySelector("span").textContent = count > worldPageSize ?
+        (first + 1) + "–" + end + " of " + count : count + (count === 1 ? " document" : " documents");
+      prev.hidden = next.hidden = count <= worldPageSize;
+      prev.disabled = first === 0;
+      next.disabled = end === count;
+    }
+    input.oninput = function () { state.query = input.value; state.page = 0; show(); };
+    contents.onclick = function (e) {
+      var button = e.target.closest("button");
+      if (!button) return;
+      if (button === prev || button === next) {
+        state.page += button === next ? 1 : -1;
+      } else {
+        state.page = 0;
+        state.section = button.dataset.section || "";
+        if (button.closest(".world-no-match")) {
+          state.query = input.value = "";
+          input.focus();
+        }
+      }
+      show();
+      if (button.disabled) (button === prev ? next : prev).focus({ preventScroll: true });
+    };
+    show();
+    var selected = groups.find(function (button) { return button.getAttribute("aria-pressed") === "true"; });
+    if (selected) {
+      var list = selected.parentElement;
+      list.scrollTop += Math.max(0, selected.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom);
+    }
+  }
+
   // --- activity (v) ----------------------------------------------------
+  // Keep the filter while opening a document beside Activity. It can contain
+  // a person's email, so it lives only in memory while this pane is here.
+  function filterActivity(section) {
+    var tools = section.querySelector(".pulse-tools");
+    var filter = section._activityFilter;
+    if (!tools || !filter) return;
+    var terms = filter.query.toLowerCase().trim().split(/\s+/);
+    var kind = filter.kind, by = filter.by;
+    var person = tools.querySelector(".pulse-person-filter");
+    person.hidden = !by;
+    person.querySelector("bdi").textContent = filter.name;
+    tools.querySelector(".pulse-search").hidden = !!by;
+    var rows = section.querySelectorAll(".pulse-entry"), matches = 0;
+    var counts = Object.create(null);
+    counts[""] = 0;
+    rows.forEach(function (row) {
+      var op = row.dataset.op;
+      var found;
+      if (by) {
+        var credit = row.querySelector('[data-activity-by="' + by + '"] bdi');
+        found = credit && credit.textContent === filter.name;
+      } else {
+        // A preview may have arrived since the last search. Never match its prose.
+        var title = row.querySelector(".preview-host > a, .pulse-gone").textContent;
+        var text = [title, row.dataset.path, row.querySelector(".pulse-credit").textContent,
+          row.querySelector(".pulse-what").textContent].join(" ").toLowerCase();
+        found = terms.every(function (term) { return text.includes(term); });
+      }
+      counts[op] = (counts[op] || 0) + Number(found);
+      if (found) counts[""]++;
+      row.hidden = !found || (kind !== "" && op !== kind);
+      if (!row.hidden) matches++;
+    });
+    section.querySelectorAll(".pulse-day").forEach(function (day) {
+      day.hidden = !day.querySelector(".pulse-entry:not([hidden])");
+    });
+    tools.querySelectorAll("[data-activity-filter]").forEach(function (button) {
+      var op = button.dataset.activityFilter;
+      button.setAttribute("aria-pressed", String(op === kind));
+      button.hidden = op !== kind && counts[op] === undefined;
+      button.querySelector("span").textContent = counts[op] || 0;
+    });
+    tools.hidden = !rows.length && !by && !kind && !filter.query;
+    section.querySelector(".pulse-empty").hidden = !rows.length || matches > 0;
+  }
+
+  function mountActivity(tools, saved) {
+    var filter = saved || { kind: "", query: "", by: "", name: "" };
+    var section = tools.closest(".pulse");
+    section._activityFilter = filter;
+    var input = section.querySelector(".pulse-search input");
+    // Start a deliberate search at its first match. A live refresh leaves
+    // the reader's scroll position alone.
+    function applyFilter() {
+      filterActivity(section);
+      section.closest(".pane").scrollTop = 0;
+    }
+    input.value = filter.query;
+    input.oninput = function () {
+      filter.query = input.value;
+      applyFilter();
+    };
+    section.onclick = function (e) {
+      var button = e.target.closest("[data-activity-filter], [data-activity-by], .pulse-person-filter, .pulse-empty button");
+      if (!button) return;
+      if (button.hasAttribute("data-activity-filter")) {
+        filter.kind = button.dataset.activityFilter;
+        applyFilter();
+        return;
+      }
+      if (button.closest(".pulse-empty")) filter.kind = "";
+      filter.by = button.dataset.activityBy || "";
+      filter.name = filter.by ? button.querySelector("bdi").textContent : "";
+      filter.query = input.value = "";
+      applyFilter();
+      (filter.by ? tools.querySelector(".pulse-person-filter") : input).focus();
+    };
+    filterActivity(section);
+    return filter;
+  }
+
+  // The list is replaced as a unit. A keyboard reader's link can move
+  // down a row as new work arrives. Follow the document, never the index.
+  document.addEventListener("htmx:sse:before:message", function (e) {
+    if (!e.target.matches(".pulse") || e.detail.message.event) return;
+    var active = document.activeElement;
+    e.target._pulseFocus = e.target.contains(active) && active.closest(".pulse-entry") ? active : null;
+  });
+  function restorePulseFocus(section) {
+    var previous = section._pulseFocus;
+    section._pulseFocus = null;
+    if (!previous || document.activeElement !== document.body) return;
+    var path = previous.closest(".pulse-entry").dataset.path;
+    var row = Array.from(section.querySelectorAll(".pulse-entry:not([hidden])")).find(function (entry) {
+      return entry.dataset.path === path;
+    });
+    if (!row) return;
+    var target = Array.from(row.querySelectorAll("a, button")).find(function (el) {
+      return el.href ? el.href === previous.href :
+        el.dataset.activityBy === previous.dataset.activityBy && el.textContent === previous.textContent;
+    }) || row.querySelector(".pulse-title a");
+    if (target) target.focus({ preventScroll: true });
+  }
+  function pulseStatus(e) {
+    var section = e.target;
+    if (!section.matches || !section.matches(".pulse:not(.presence)")) return;
+    var state = section.querySelector(".pulse-state");
+    if (!state) return;
+    var live = e.type === "htmx:sse:after:message" && !e.detail.message.event;
+    state.hidden = false;
+    state.toggleAttribute("data-live", live);
+    state.textContent = live ? "Live" : e.type === "htmx:sse:error" ? "Reconnecting" : "Offline";
+    if (live) {
+      filterActivity(section);
+      restorePulseFocus(section);
+    }
+  }
+  document.addEventListener("htmx:sse:after:message", pulseStatus);
+  document.addEventListener("htmx:sse:error", pulseStatus);
+  document.addEventListener("htmx:sse:close", pulseStatus);
+
   // Walks through the nav door, which opens the activity pane beside the
   // focus; the door is a real link, so this is only the key.
   document.addEventListener("keydown", function (e) {
@@ -1148,6 +1941,84 @@
     if (!door) return;
     e.preventDefault();
     door.click();
+  });
+  var askDraft = "";
+  var conversationSize;
+  function mountLibrarian() {
+    if (conversationSize) conversationSize.disconnect();
+    var box = document.querySelector(".ask-input");
+    if (!box) {
+      if (!document.querySelector('.canvas > .spine[data-kind="a"]')) askDraft = "";
+      return;
+    }
+    if (askDraft) {
+      box.value = askDraft;
+      sizeQuestion(box);
+    }
+    askDraft = "";
+
+    // In the reversed column scrollTop is zero at the latest line and
+    // negative above it. Only offer a jump to something out of view.
+    var transcript = document.getElementById("librarian-transcript");
+    var entries = document.getElementById("librarian-exchanges");
+    watchReadingPaths(entries);
+    var jump = box.closest(".pane").querySelector(".ask-jump");
+    function updateJump() {
+      var last = entries.lastElementChild, label = "";
+      if (last && transcript.clientHeight && transcript.scrollHeight > transcript.clientHeight + 1) {
+        var view = transcript.getBoundingClientRect();
+        var top = last.querySelector(".ask-q").getBoundingClientRect().top;
+        if (transcript.scrollTop < -1) {
+          label = top < view.bottom && last.querySelector(".ask-sources:not([hidden])") ? "Sources ↓" : "Latest ↓";
+        } else if (top < view.top - 1) label = "↑ Question";
+      }
+      if (jump.textContent !== label) {
+        jump.textContent = label;
+        jump.hidden = !label;
+      }
+    }
+    jump.addEventListener("click", function () {
+      if (transcript.scrollTop < -1) transcript.scrollTop = 0;
+      else transcript.scrollTop += entries.lastElementChild.getBoundingClientRect().top - transcript.getBoundingClientRect().top;
+    });
+    // Unfolding a trace grows the column upward. Keep its summary under
+    // the reader's pointer, even in the middle of an older exchange.
+    transcript.addEventListener("click", function (e) {
+      var summary = e.target.closest(".ask-steps summary");
+      if (!summary) return;
+      var before = summary.getBoundingClientRect().top;
+      requestAnimationFrame(function () {
+        if (summary.isConnected) transcript.scrollTop += summary.getBoundingClientRect().top - before;
+      });
+    });
+    transcript.addEventListener("scroll", updateJump, { passive: true });
+    // In WebKit the header button can itself resize the transcript by a
+    // fraction of a line. Make that change outside the resize delivery.
+    conversationSize = new ResizeObserver(function () { requestAnimationFrame(updateJump); });
+    conversationSize.observe(transcript);
+    conversationSize.observe(entries);
+  }
+  function sizeQuestion(box) {
+    // maxlength counts UTF-16 code units. The server's limit is in bytes.
+    var question = box.value.trim();
+    box.setCustomValidity(new TextEncoder().encode(question).length > box.maxLength
+      ? "Shorten your question to fit within 4 KB." : box.value && !question ? "Enter a question." : "");
+    if (!CSS.supports("field-sizing", "content")) {
+      box.style.height = "auto";
+      box.style.height = box.scrollHeight + "px";
+    }
+  }
+  document.addEventListener("input", function (e) {
+    if (e.target.matches && e.target.matches(".ask-input")) sizeQuestion(e.target);
+  });
+  document.addEventListener("click", function (e) {
+    var button = e.target.closest && e.target.closest(".ask-reuse");
+    if (!button) return;
+    var box = button.closest(".librarian").querySelector(".ask-input");
+    if (box.value) return;
+    box.value = button.closest(".ask-question").querySelector(".ask-q").textContent;
+    sizeQuestion(box);
+    box.focus();
   });
   // Enter asks, Shift+Enter breaks the line; nothing is sent while an answer
   // is still streaming (the server would refuse it as busy anyway).
@@ -1159,24 +2030,296 @@
     if (!box.value.trim() || (room && room.querySelector(".ask-live"))) return;
     form.requestSubmit(form.querySelector(".ask-send"));
   });
-  // A question that landed in the transcript clears the box for the next one.
+  // htmx also fires after:swap for swap:none. Only consume the submitted
+  // question when its exchange lands, keeping edits made during the POST.
   document.addEventListener("htmx:after:swap", function (e) {
-    if (!e.target || e.target.id !== "librarian-exchanges") return;
-    var box = document.querySelector(".ask-form .ask-input");
-    if (box) { box.value = ""; box.focus(); }
+    var source = e.target;
+    if (!source.matches || !source.matches(".ask-form, .exchange-live")) return;
+    var room = source.closest(".librarian");
+    if (!room) return;
+    var busy = !!room.querySelector(".ask-live");
+    room.querySelector(".ask-send").disabled = busy;
+    if (!source.matches(".ask-form") || !busy) return;
+    var ctx = e.detail.ctx;
+    if (!ctx.response.raw.ok || ctx.swap === "none") return;
+    var box = source.querySelector(".ask-input");
+    if (box.value === ctx.request.body.get("question")) box.value = "";
+    box.placeholder = "Ask a follow-up…";
+    sizeQuestion(box);
+    room.querySelector("#librarian-transcript").scrollTop = 0;
+    box.focus({ preventScroll: true });
+  });
+
+  // --- the librarian's reading path -------------------------------------
+  // Draw only the structured calls on this answer. The text trace remains
+  // the transcript, including notices that have no place in the drawing.
+  var pathTools = {
+    question: ["Question", "M-4-3a4 4 0 1 1 6 3C0 1 0 2 0 3M0 7v.2"],
+    worlds: ["Worlds", "M-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0M-8 0H8M0-8Q-8 0 0 8Q8 0 0-8"],
+    map: ["World map", "M-8-5l5-3 6 3 5-3V5L3 8l-6-3-5 3ZM-3-8V5M3-5V8"],
+    lookup: ["Catalog", "M-8-7v14M-4-7V7M0-7V7M3-7 8 6"],
+    find: ["Find", "M-8-2a6 6 0 1 0 12 0a6 6 0 1 0-12 0M2 2l6 6"],
+    links: ["Links", "M-6-2a2 2 0 1 0 0 4a2 2 0 1 0 0-4M6-8a2 2 0 1 0 0 4a2 2 0 1 0 0-4M6 4a2 2 0 1 0 0 4a2 2 0 1 0 0-4M-4 0Q0 0 4-6M-4 0Q0 0 4 6"],
+    open: ["Open", "M-6-8h8l4 4V8H-6ZM2-8v4h4M-3 0h6M-3 4h5"],
+    versions: ["Editions", "M-7-1a7 7 0 1 1 1 5M-8-6v5h5M0-4v4l3 2"],
+    recent: ["Recent", "M-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0M0-5v5l3 2"]
+  };
+  function readingPath(entry) {
+    var reads = new Map(), confirmed = new Set(), failed = new Set(), rounds = new Map(), cited = 0;
+    entry.querySelectorAll(".ask-sources [data-read]").forEach(function (source) {
+      reads.set(source.dataset.read, source.dataset);
+      if (source.dataset.readStep) confirmed.add(source.dataset.readStep);
+      if (source.hasAttribute("data-cited")) cited++;
+    });
+    var trace = entry.querySelector(".ask-trace"), worlds = new Set();
+    if (trace) Array.from(trace.children).forEach(function (li, i) {
+      var d = li.dataset;
+      if (d.failed) failed.add(d.failed);
+      if (li.hasAttribute("data-opened")) confirmed.add(String(i + 1));
+      if (!d.round || !Object.hasOwn(pathTools, d.visit) || d.visit === "question") return;
+      if (d.ref) worlds.add(d.ref.split("/")[0]);
+      if (!rounds.has(d.round)) rounds.set(d.round, []);
+      rounds.get(d.round).push({ id: String(i + 1), from: d.from, tool: d.visit, ref: d.ref, subject: d.subject,
+        trace: li.textContent, link: li.querySelector("a") });
+    });
+    var live = !!entry.querySelector(".ask-live");
+    var root = { id: "0", tool: "question", trace: entry.querySelector(".ask-q").textContent };
+    var cols = [[root]].concat(Array.from(rounds.values()));
+    cols.forEach(function (col) {
+      col.forEach(function (n) {
+        n.failed = failed.has(n.id);
+        n.detail = n.subject || (n.ref && (worlds.size > 1 && n.link ? n.link.textContent : n.ref.slice(n.ref.indexOf("/"))));
+        var read = n.tool === "open" && confirmed.has(n.id) && !n.failed && reads.get(n.ref);
+        n.read = !!read;
+        n.cited = read && read.cited !== undefined;
+        n.title = read ? read.title : n.tool === "open" && n.ref ?
+          n.ref.split("/").pop().replace(/\.md$/, "") : pathTools[n.tool][0];
+        if (read && !live && n.link) n.href = n.link.getAttribute("href");
+      });
+    });
+    return { cols: cols, live: live, reads: reads.size, cited: cited, question: root.trace };
+  }
+
+  function pathElement(parent, tag, attrs, text) {
+    var el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    Object.keys(attrs).forEach(function (key) { el.setAttribute(key, attrs[key]); });
+    if (text) el.textContent = text;
+    if (parent) parent.appendChild(el);
+    return el;
+  }
+  // Measure in drawing units. Titles can span two lines in the graph,
+  // and the trace and accessible name always retain the uncut text.
+  function pathLabels(full, dx) {
+    var pen = document.createElement("canvas").getContext("2d");
+    var fonts = getComputedStyle(document.body);
+    if (pen) pen.font = (full ? "580 16px " : "560 13px ") + fonts.getPropertyValue(full ? "--font-graph" : "--font-ui").trim();
+    function measure(label) { return pen ? pen.measureText(label).width : label.length * 9; }
+    var width = full ? 190 : dx - 10;
+    function fit(text, wrap) {
+      if (measure(text) <= width) return [text];
+      var head = "", rest = Array.from(text);
+      while (rest.length && measure(head + rest[0] + "…") <= width) head += rest.shift();
+      if (!wrap) return [head.trimEnd() + "…"];
+      var split = head.lastIndexOf(" ");
+      if (split > head.length / 2) head = head.slice(0, split);
+      return [head].concat(fit(text.slice(head.length).trimStart(), false));
+    }
+    return function (a, n) {
+      var title = n.title;
+      if (!full && measure(title) > width) {
+        title = title.split(": ")[0] || title;
+        if (n.ref && measure(title) > width) title = n.ref.split("/").pop().replace(/\.md$/, "") || title;
+      }
+      var lines = fit(title, full);
+      lines.forEach(function (line, j) {
+        pathElement(a, "text", { class: "visit-name", y: full ? 46 + j * 19 : 33, "text-anchor": "middle" }, line);
+      });
+      if (!full) return;
+      if (n.detail) pathElement(a, "text", { class: "visit-detail", y: 46 + lines.length * 19, "text-anchor": "middle" }, fit(n.detail, false)[0]);
+    };
+  }
+  // Keep a big batch legible in the pane. A group gets a solid incoming
+  // line only when all of its members came from the same result.
+  function compactRound(col) {
+    if (col.length <= 3) return col;
+    var group = col.slice(1, -1), first = group[0];
+    var same = group.every(function (n) { return n.from === first.from; });
+    return [col[0], { id: "more-" + first.id, group: group, from: same ? first.from : "0",
+      title: "+" + group.length + " more", trace: "Expand to see all steps" }, col[col.length - 1]];
+  }
+  function pathCurve(x1, y1, x2, y2) {
+    var mid = (x1 + x2) / 2;
+    return "C" + mid + " " + y1 + " " + mid + " " + y2 + " " + x2 + " " + y2;
+  }
+  // Each column is a single round. A solid curve is an address match,
+  // never an inference from call order or from the wording of the answer.
+  function drawReadingPath(model, available) {
+    var full = available === undefined;
+    var cols = full ? model.cols : model.cols.map(compactRound);
+    var count = full ? cols.length : Math.min(cols.length, Math.max(1, Math.floor(available / 84)));
+    var dx = full ? 220 : Math.min(132, Math.max(84, Math.floor(available / count)));
+    var dy = full ? 158 : 78, folded = new Map();
+    var svg = pathElement(null, "svg", { class: full ? "graph path-drawing" : "path-drawing" });
+    var byID = new Map(), top = 0, bottom = 0;
+    cols.forEach(function (col, i) {
+      col.forEach(function (n, j) {
+        n.x = i * dx;
+        n.y = (j - (col.length - 1) / 2) * dy;
+        top = Math.min(top, n.y);
+        bottom = Math.max(bottom, n.y);
+        var prior = n.from !== "0" && (byID.get(n.from) || folded.get(n.from)), prev = cols[i - 1];
+        if (prev) {
+          // An unmatched call after a fan-out starts between columns.
+          // Choosing a sibling as its parent would invent a dependency.
+          var a = prior || (prev.length === 1 ? prev[0] : { x: n.x - dx / 2, y: 0, id: "" });
+          var d = "M" + a.x + " " + a.y;
+          if (n.x - a.x > dx) {
+            // Skipped columns need a clear route around their labels.
+            var between = cols.slice(a.x / dx + 1, i);
+            var rows = Math.max.apply(null, between.map(function (c) { return c.length; }));
+            var extent = (rows - 1) * dy / 2;
+            var lane = n.y > 0 ? extent + (full ? 105 : 48) : -extent - (full ? 52 : 30);
+            top = Math.min(top, lane);
+            bottom = Math.max(bottom, lane);
+            d += pathCurve(a.x, a.y, a.x + dx, lane) + "H" + (n.x - dx) + pathCurve(n.x - dx, lane, n.x, n.y);
+          } else d += pathCurve(a.x, a.y, n.x, n.y);
+          pathElement(svg, "path", { class: "graph-edge " + (prior ? "path-result" : "path-sequence"),
+            "data-from": a.id, "data-to": n.id, d: d });
+        }
+      });
+      col.forEach(function (n) {
+        byID.set(n.id, n);
+        if (n.group) n.group.forEach(function (member) { folded.set(member.id, n); });
+      });
+    });
+    var width = Math.max(cols.length * dx, full ? 960 : 0);
+    var height = Math.max(bottom - top + dy, full ? 400 : 0);
+    svg.setAttribute("viewBox", [(cols.length - 1) * dx / 2 - width / 2, (top + bottom - height) / 2 + (full ? 24 : 9), width, height].join(" "));
+    if (!full) {
+      svg.setAttribute("width", width);
+      svg.setAttribute("height", height);
+    }
+    var nameVisit = pathLabels(full, dx);
+    byID.forEach(function (n) {
+      var state = n.group ? "bundle" : n.failed ? "failed" : n.cited ? "cited" : n.tool === "question" ? "origin" :
+        model.live && n.x === (cols.length - 1) * dx ? "latest" : "visited";
+      var a = pathElement(svg, full && n.href ? "a" : "g", { "data-node": n.id, class: "visit " + state + (n.read ? " read" : ""),
+        transform: "translate(" + n.x + " " + n.y + ")" });
+      var label = (n.failed ? pathTools[n.tool][0] + " failed" : n.title) + " — " + n.trace + (n.cited ? " — Cited" : "");
+      if (full) {
+        var parent = n.from !== "0" && byID.get(n.from);
+        a.setAttribute("aria-label", label + (parent ? ". Address returned by " + parent.title : ""));
+        if (n.href) a.setAttribute("href", n.href);
+        else { a.setAttribute("tabindex", "0"); a.setAttribute("role", "img"); }
+      }
+      pathElement(a, "title", {}, label);
+      var r = full ? 21 : 15;
+      if (n.cited || state === "latest") pathElement(a, "circle", { class: "visit-ring", r: r + 4 });
+      pathElement(a, "circle", { class: "visit-disc", r: r });
+      pathElement(a, "path", { class: "visit-icon", transform: full ? "scale(1.15)" : "scale(.84)",
+        d: n.group ? "M-6 0h.1M0 0h.1M6 0h.1" : n.failed ? "M-5-5 5 5M5-5-5 5" : pathTools[n.tool][1] });
+      nameVisit(a, n);
+    });
+    return svg;
+  }
+  // Follow the selected branch both ways. Going up never turns back
+  // down into a sibling just because it came from the same search.
+  function readingBranch(svg, id) {
+    var index = wmState(svg).lines, nodes = new Set([id]), lines = [];
+    function follow(at, direction) {
+      (index.get(at) || []).forEach(function (edge) {
+        var next = edge.dataset[direction];
+        if (next === at || nodes.has(next)) return;
+        lines.push(edge);
+        if (!next) return;
+        nodes.add(next);
+        follow(next, direction);
+      });
+    }
+    follow(id, "from");
+    follow(id, "to");
+    return { nodes: nodes, lines: lines };
+  }
+  // The expanded drawing uses the room's graph camera. Follow new rounds
+  // until the reader pans or zooms, then respect their position.
+  function expandReadingPath(el, model) {
+    var canvas = el.querySelector(".graph-canvas"), old = canvas.querySelector("svg");
+    var state = old && wmState(old), box = state && state.box;
+    var focused = old && old.contains(document.activeElement) && document.activeElement.dataset.node;
+    if (old) dehydrate(old);
+    var svg = drawReadingPath(model);
+    canvas.replaceChildren(svg);
+    el.querySelector(".graph-title").textContent = model.question;
+    var docs = model.reads + (model.reads === 1 ? " document" : " documents");
+    var count = model.live ? (model.reads ? docs + " read" : "Searching…") : docs + (model.cited ? " · " + model.cited + " cited" : "");
+    var status = el.querySelector(".path-count"), key = el.querySelector(".path-marker");
+    if (status.textContent !== count) status.textContent = count;
+    key.hidden = !model.live && !model.cited;
+    key.classList.toggle("current", model.live);
+    key.textContent = model.live ? "Latest round" : "Cited document";
+    el.querySelector(".graph-foot").replaceChildren();
+    hydrateMaps(canvas);
+    if (box && box.some(function (n, i) { return n !== state.base[i]; })) {
+      // This swap already runs in the frame. Waiting for the next one
+      // would flash the fitted graph between two zoomed drawings.
+      var camera = wmState(svg);
+      camera.box = box;
+      paintBox(svg, camera);
+    }
+    if (focused && wmState(svg).nodes.has(focused)) wmState(svg).nodes.get(focused).focus({ preventScroll: true });
+  }
+  function readingPathOverlay() { return graphBackdrop(".reading-path"); }
+  function updateReadingPath(entry) {
+    var button = entry.querySelector(".ask-path-open");
+    if (!button) return;
+    var model = readingPath(entry), view = entry.querySelector(".ask-path-view");
+    button.hidden = model.cols.length === 1;
+    view.hidden = button.hidden || !model.live;
+    view.replaceChildren();
+    if (!view.hidden) {
+      view.appendChild(drawReadingPath(model, view.clientWidth));
+      view.scrollLeft = view.scrollWidth;
+    }
+    var el = readingPathOverlay();
+    if (!shown(el) || el._restoreFocus !== button) return;
+    if (!button.hidden) expandReadingPath(el, model);
+    else if (!model.live) hideOverlay(el);
+  }
+  function watchReadingPaths(entries) {
+    entries.querySelectorAll(".exchange").forEach(updateReadingPath);
+    var frame;
+    // Trace and read partials arrive separately. Batch siblings in one
+    // paint and ignore the many swaps of the answer's text.
+    new MutationObserver(function (changes) {
+      if (frame || !changes.some(function (m) {
+        return m.target.matches(".ask-trace, .ask-sources, .ask-work, .exchange-live");
+      })) return;
+      frame = requestAnimationFrame(function () {
+        frame = 0;
+        if (entries.isConnected && entries.lastElementChild) updateReadingPath(entries.lastElementChild);
+      });
+    }).observe(entries, { childList: true, subtree: true });
+  }
+  document.addEventListener("click", function (e) {
+    var target = e.target.closest && e.target.closest(".ask-path-open, .ask-path-view");
+    if (!target) return;
+    var entry = target.closest(".exchange"), el = readingPathOverlay();
+    var button = entry.querySelector(".ask-path-open");
+    if (!el || button.hidden) return;
+    showOverlay(el, button);
+    expandReadingPath(el, readingPath(entry));
+  });
+  document.addEventListener("overlay-hidden", function (e) {
+    if (e.target !== readingPathOverlay()) return;
+    var canvas = e.target.querySelector(".graph-canvas");
+    if (canvas.firstElementChild) dehydrate(canvas.firstElementChild);
+    canvas.replaceChildren();
   });
 
   // --- node-hover highlight (map + graph) ------------------------------
-  // ADR 0003 concession (JS island): a hover affordance can't be expressed in
-  // SSR/CSS because an edge's two endpoints aren't DOM-adjacent to either node,
-  // so relating them needs a script. Purely presentational: no state that
-  // outlives the SVG, no fetch, no bearing on the URL-as-state contract, and
-  // it degrades to nothing without JS. Hovering a node lifts its incident
-  // edges (.edge-hot) and the nodes they connect (.node-hot). The graph pane
-  // toggles those classes in place. The world map, hundreds of nodes, must not
-  // repaint on hover (a per-node opacity fade re-rasterized the whole overlay
-  // every frame and blanked it), so it clones the lifted set into a second SVG
-  // sharing its viewBox and fades a paper scrim over the map on the compositor.
+  // The graph highlights connected nodes in place. On a large world map,
+  // per-node fades repainted the whole overlay every frame, so we lift
+  // the highlighted nodes into a second SVG and dim the rest together.
   var wmHoverHold = 350, wmHoverSwitch = 90; // ms: leave hold-off, node-switch settle
   var wmDragSlop = 4;                        // px before a press becomes a pan
   var wmCrowd = 40;                          // hot axons past this stop pulsing
@@ -1219,6 +2362,7 @@
     return st;
   }
   function incident(svg, p) {
+    if (svg.classList.contains("path-drawing")) return readingBranch(svg, p);
     var lines = wmState(svg).lines.get(p) || [], lift = new Set([p]);
     lines.forEach(function (l) { lift.add(l.getAttribute("data-from")); lift.add(l.getAttribute("data-to")); });
     return { nodes: lift, lines: lines };
@@ -1335,6 +2479,7 @@
     }
     add("b", parts[0]);
     if (parts.length > 1) add("span", parts.slice(1).join(" \u2014 "));
+    if (svg.classList.contains("path-drawing")) return;
     var n = (st.lines.get(p) || []).length;
     add("span", n === 1 ? "1 link" : n + " links");
     if (m) add("span", pick + "open");
@@ -1427,16 +2572,19 @@
     st.pending = requestAnimationFrame(function () {
       st.pending = null;
       if (!svg.isConnected) return;
-      var vb = st.box.join(" ");
-      svg.setAttribute("viewBox", vb);
-      if (st.focus) st.focus.setAttribute("viewBox", vb);
-      // Hysteresis: labels appear past 1.8x and stay until below 1.5x, so a
-      // gesture hovering around one level does not flip them in and out.
-      var scale = st.base[2] / st.box[2];
-      if (scale >= wmLabelZoomOn) svg.classList.add("zoomed");
-      else if (scale < wmLabelZoomOff) svg.classList.remove("zoomed");
-      wmSyncView(svg);
+      paintBox(svg, st);
     });
+  }
+  function paintBox(svg, st) {
+    var vb = st.box.join(" ");
+    svg.setAttribute("viewBox", vb);
+    if (st.focus) st.focus.setAttribute("viewBox", vb);
+    // Hysteresis: labels appear past 1.8x and stay until below 1.5x, so a
+    // gesture hovering around one level does not flip them in and out.
+    var scale = st.base[2] / st.box[2];
+    if (scale >= wmLabelZoomOn) svg.classList.add("zoomed");
+    else if (scale < wmLabelZoomOff) svg.classList.remove("zoomed");
+    wmSyncView(svg);
   }
   function resetBox(svg) { glideBox(svg, wmState(svg).base.slice()); }
   // Labels hold their screen size; the fit control doubles as a zoom readout.
@@ -1535,6 +2683,7 @@
     });
   }
   window.addEventListener("resize", function () {
+    fitRoom();
     wmDropRects();
     var overlay = openOverlay(), svg = overlay && overlay.querySelector(zoomable);
     if (svg) wmSyncView(svg);
@@ -1681,7 +2830,7 @@
       var url = svg.getAttribute("data-reveal-url");
       if (!url || !window.htmx) return;
       pendingReveal = m.path;
-      window.htmx.ajax("GET", url + encodeURIComponent(m.path), "#map-canvas");
+      loadFragment(url + encodeURIComponent(m.path), svg.closest(".graph-canvas"));
       return;
     }
     var a = st.nodes.get(m.node);
@@ -1767,17 +2916,26 @@
     svg.setAttribute("viewBox", st.base.join(" "));
   }
 
-  document.addEventListener("DOMContentLoaded", function () {
+  function mountRoom() {
+    mountNavigation();
+    mountLibrarian();
+    mountPaneChoices();
     restorePositions();
     showAllProgress();
     showSpineProgress();
-    scan(document.body);
     syncSchemeSwitch();
     syncReader();
-    showFocus();
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    scan(document.body);
+    // WebKit can fire DOMContentLoaded before the room stylesheet applies.
+    // Wait for the columns to exist, without waiting for every image to load.
+    stylesSettled().then(function () {
+      mountRoom();
+      showFocus();
+    });
   });
-  // The browser's own jump to a loaded #fragment lands by the load event
-  // (in Chrome, after DOMContentLoaded): put the panes back, then the section.
+  // The browser's own #fragment jump can land after our first pass.
   window.addEventListener("load", function () {
     if (!location.hash) return;
     restorePositions();
@@ -1792,13 +2950,27 @@
   // the rest yanked the viewport mid-read.
   document.addEventListener("htmx:after:settle", function (e) {
     var t = e.target;
+    // The preview knows only a permalink. Follow the trail and Reader
+    // state carried by the link that opened it.
+    if (t.matches && t.matches('.preview-host > a[href^="/t/"] + .preview-card')) {
+      var title = t.querySelector(".preview-title a");
+      if (title) title.href = t.previousElementSibling.href;
+    }
+    if (t.matches && t.matches("#activity-people .presence")) {
+      var count = t.closest("#activity-people").previousElementSibling.querySelector(".pulse-total");
+      count.textContent = t.querySelector(".presence-list").dataset.count;
+    }
     if (t === document.body) {
-      restorePositions(); showAllProgress(); showSpineProgress(); adoptSavedScheme(); syncSchemeSwitch(); syncReader();
+      adoptSavedScheme();
+      mountRoom();
     }
     scan(t);
-    if (t === document.body ||
-        (t.matches && t.matches("main.canvas, .pane")) ||
-        (t.querySelector && t.querySelector("main.canvas, .pane"))) {
+    // A history restore can carry a section in the URL without an
+    // htmx request anchor. Apply it after restoring the reading layout.
+    if (t === document.body) {
+      showFocus();
+    } else if ((t.matches && t.matches("main.canvas, .pane")) ||
+               (t.querySelector && t.querySelector("main.canvas, .pane"))) {
       showFocusedPane();
     }
   });

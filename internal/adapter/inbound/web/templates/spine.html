@@ -1,7 +1,7 @@
 {{/* A collapsed pane (ADR 0006 §2, amended): a book spine that names the pane
      and its place on the trail. A document adds a thumb index and a peek card;
      islands.js fills in how far the reader got. */}}
-{{define "spine"}}<a class="pane spine{{if .Gone}} gone{{end}}" href="{{ .FocusURL }}" data-key="{{template "pane-address" .}}"
+{{define "spine"}}<a class="pane spine{{if .Gone}} gone{{end}}" href="{{ .FocusURL }}" data-key="{{template "pane-address" .}}" data-kind="{{ .Kind }}"
   {{- if and .Spine .Spine.Peek }} aria-label="{{ .Title }}"{{ else }} title="{{ .Title }}"{{ end }}>
   {{- with .Spine }}{{ with .Peek }}
   <span class="spine-track" aria-hidden="true">{{range .Sections}}<i class="spine-tick" data-at="{{ .At }}" style="top:{{ .At }}%"></i>{{end}}</span>

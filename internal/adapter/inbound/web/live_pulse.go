@@ -1,15 +1,13 @@
 package web
 
-// The pulse (plans/watch-realtime.md, next 5): the recent writes in the worlds
-// this reader may see, on the floor and in the activity pane, swapped in only
-// when the list changed, so a write in a hidden world sends nothing.
+// Only changes to the reader's Activity list trigger a swap, so a write in
+// a hidden world sends nothing.
 
 import (
 	"context"
 	"errors"
 	"net/http"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/labstack/echo/v5"
@@ -23,30 +21,7 @@ const LivePulsePath = "/live/pulse"
 // writes costs a swap a second, not one per write.
 const pulseSettle = time.Second
 
-// pulseClock carries the day: the list outlives midnight, and a time alone
-// would not say which day it was.
-const pulseClock = "Jan 2 15:04 UTC"
-
 var pulseRegions = sseRegions{"pulse": {"find .pulse-list", "outerHTML"}}
-
-// pulseVM is a pane's recent activity and the stream, if any, that keeps it current.
-type pulseVM struct {
-	StreamURL   string // "" for a pane without focus or a room without a feed
-	Items       []pulseItemVM
-	Unavailable bool // no list to show; a stream's first list replaces the note
-}
-
-// pulseItemVM is one write: what happened to which document, and who wrote it.
-type pulseItemVM struct {
-	What   string // "published · edition 3", "appended · edition 4", "archived"
-	Path   string
-	Href   string // the document, continuing the trail; "" once archived
-	World  string
-	Person string // the person badge: the verified user, when stamped
-	Agent  string // the agent badge: the writing software
-	At     string // the day and clock time it happened, UTC
-	Stamp  string // the same instant for <time datetime>
-}
 
 // livePulseURL is the stream the focused pane idx connects to; the trail
 // rides along so the list's links continue it.
@@ -54,43 +29,9 @@ func livePulseURL(t trail, idx int) string {
 	return LivePulsePath + "?" + trailQuery(t, idx).Encode()
 }
 
-// pulseItems words each write for the list; links open the document beside
-// pane idx.
-func pulseItems(pulses []domain.Pulse, t trail, idx int) []pulseItemVM {
-	items := make([]pulseItemVM, 0, len(pulses))
-	for i := range pulses {
-		p := &pulses[i]
-		at := p.At.UTC()
-		item := pulseItemVM{What: pulseWhat(p.Change), Path: p.Path, World: p.World, Person: p.User, Agent: p.Agent,
-			At: at.Format(pulseClock), Stamp: at.Format(time.RFC3339)}
-		if p.Op != domain.OpArchive {
-			item.Href = trailDocLink(domain.Ref{World: p.World, Path: p.Path}, t, idx)
-		}
-		items = append(items, item)
-	}
-	return items
-}
-
-func pulseWhat(change domain.Change) string {
-	what := "written"
-	switch change.Op {
-	case domain.OpPublish:
-		what = "published"
-	case domain.OpAppend:
-		what = "appended"
-	case domain.OpArchive:
-		return "archived"
-	}
-	if change.Version > 0 {
-		what += " · edition " + strconv.Itoa(change.Version)
-	}
-	return what
-}
-
 func samePulse(a, b domain.Pulse) bool { return a.Change == b.Change }
 
-// showsPulse reports a pane that lists recent activity: a pulse kind's bare
-// form, so the universe floor but not a world's map.
+// Only a bare pane that displays the feed can subscribe to the stream.
 func showsPulse(p paneAddr) bool {
 	return paneKinds[p.Kind].pulse && p == paneAddr{Kind: p.Kind}
 }
@@ -103,17 +44,16 @@ func (h LiveHandler) LivePulse(c *echo.Context) error {
 	if h.pulse == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "the pulse is off")
 	}
-	t, err := streamTrail(c)
+	t, err := trailFromQuery(c.QueryParams())
 	if err != nil || !showsPulse(t.Panes[t.Focus]) {
-		return echo.NewHTTPError(http.StatusBadRequest, "the pulse streams to the universe floor or the activity pane")
+		return echo.NewHTTPError(http.StatusBadRequest, "the pulse streams to the activity pane")
 	}
 	var shown []domain.Pulse
 	return h.followPulse(c, pulseRegions, func(out *sseWriter, pulses []domain.Pulse, first bool) {
-		// The first list always goes out, even empty: the render's may differ,
-		// and it catches a write between the floor's render and now.
+		// Always send the first list to catch changes since the page rendered.
 		if first || !slices.EqualFunc(pulses, shown, samePulse) {
+			out.send("pulse", fragment(c, "pulse-list", pulseList(pulses, shown, t, t.Focus)))
 			shown = pulses
-			out.send("pulse", fragment(c, "pulse-list", pulseItems(pulses, t, t.Focus)))
 		}
 	})
 }

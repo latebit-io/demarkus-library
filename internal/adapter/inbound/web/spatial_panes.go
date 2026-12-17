@@ -17,7 +17,7 @@ type spatialPanes struct {
 	maps     port.MapService
 	graph    port.GraphService
 	terms    Terms         // the universe's display name (floor title, spine, context labels)
-	pulse    port.Pulse    // recent activity for the floor and the activity pane; nil = no change feed
+	pulse    port.Pulse    // recent writes for the activity pane; nil = no change feed
 	presence port.Presence // who is here, for the focused floor or activity pane; nil = no list
 	identity worldIdentity // whose logos the universe map draws
 	// logoReads are the room's brand-read slots, shared by every render; nil
@@ -180,11 +180,6 @@ func (h spatialPanes) floorPane(ctx context.Context, t trail, i int, mapView boo
 			fv.Map = floorSVG(floor, h.floorDraw(ctx, floor, t, i))
 		} else {
 			fv.Summary, fv.Cards = floorSummary(floor), worldCards(floor, t, i)
-		}
-		if h.pulse != nil && focused {
-			if fv.Pulse, err = h.pulseSection(ctx, t, i); err != nil {
-				return paneVM{}, err
-			}
 		}
 		vm.Floor = fv
 	}
