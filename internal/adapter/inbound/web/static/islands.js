@@ -755,32 +755,93 @@
   function readerPosition(view) {
     return view._book ? view._book.mark : view.scrollTop;
   }
-  // Rows and list items wrap independently. A fraction of the entire
-  // index or table can move by several lines when its width changes.
+  // The trail and Reader need the same anchors, including fences and
+  // rows inside lists, blockquotes and callouts. Reader adds table frames.
   function passageBlocks(view) {
     return view.querySelector(".doc-body").querySelectorAll(
-      ":scope > :not(ul, ol, table), :scope > :is(ul, ol) li, :scope > table > * > tr");
+      ":scope > :not(ul, ol, table, .reader-table), li, pre, tr, :is(li, blockquote, .callout-body) > p");
   }
   function passageBox(blocks, i) {
     var box = blocks[i].getBoundingClientRect();
-    // A parent item's box also contains the entire nested list.
+    // Stop at the first nested anchor so the parent never masks it.
     var next = blocks[i + 1];
     if (next && blocks[i].contains(next)) box.height = next.getBoundingClientRect().top - box.top;
     return box;
   }
+  // WebKit can split a scrolled table's client rects across several
+  // columns. A row's offset inside the table stays reliable.
+  function frameBox(frame, block) {
+    if (frame === block) return { top: 0, height: frame.scrollHeight };
+    return { top: block.offsetTop, height: block.offsetHeight };
+  }
+  // Plain fences wrap in the trail. Find the source line at the reading
+  // edge without inserting a DOM element for every line of a long listing.
+  function codeLine(pre, place) {
+    var text = (pre.querySelector("code") || pre).firstChild;
+    if (!text || text.nodeType !== Node.TEXT_NODE || text.nextSibling) return null;
+    var starts = [0], source = text.data, line = place.line;
+    for (var i = source.indexOf("\n"); i >= 0 && i + 1 < source.length; i = source.indexOf("\n", i + 1)) {
+      starts.push(i + 1);
+    }
+    if (starts.length < 2 || line >= starts.length) return null;
+    var reader = pre.closest(".reader-backdrop"), book = reader && reader._book;
+    var range = document.createRange(), origin = pre.getBoundingClientRect();
+    var pageHeight = book && book.flow.getBoundingClientRect().height;
+    function top(n) {
+      if (n === starts.length) return pre.scrollHeight - parseFloat(getComputedStyle(pre).paddingBottom);
+      range.setStart(text, starts[n]);
+      range.setEnd(text, starts[n] + 1);
+      var rect = range.getBoundingClientRect(), y = rect.top - origin.top + pre.scrollTop;
+      // WebKit reports offscreen ranges in adjacent CSS columns. Convert
+      // those column steps back to distance down the code block.
+      if (book) {
+        var columns = Math.round((rect.left - origin.left + pre.scrollLeft) / book.step);
+        y += columns * pageHeight;
+      }
+      return y;
+    }
+    if (line == null) {
+      var end = starts.length;
+      line = 0;
+      while (line + 1 < end) {
+        var mid = Math.floor((line + end) / 2);
+        if (top(mid) <= place.offset + 12) line = mid;
+        else end = mid;
+      }
+    }
+    var start = top(line), height = top(line + 1) - start;
+    return height > 0 ? { index: line, top: start, height: height } : null;
+  }
   // Both switching views and changing type reflow the article. Match the
   // first visible block and the fraction read within it across layouts.
   function passageAt(from) {
-    if (from._book) return from._book.mark;
-    if (from.scrollTop <= 0) return null;
+    var mark = from._book && from._book.mark, frame = mark && mark.frame;
+    if (from._book && !frame) return mark;
+    if (!frame && from.scrollTop <= 0) return null;
     var blocks = passageBlocks(from);
-    var edge = readingEdge(from);
+    var edge = frame ? frame.scrollTop : readingEdge(from);
     for (var i = 0; i < blocks.length; i++) {
-      var box = passageBox(blocks, i);
-      if (!box.height || box.bottom <= edge + 12) continue;
-      return { index: i, offset: edge - box.top, height: box.height };
+      if (frame && !frame.contains(blocks[i])) continue;
+      var box = frame ? frameBox(frame, blocks[i]) : passageBox(blocks, i);
+      if (!box.height || box.top + box.height <= edge + 12) continue;
+      var place = { index: i, offset: edge - box.top, height: box.height };
+      if (place.offset > 0 && blocks[i].matches("pre:not(.chroma, .mermaid)")) {
+        var line = codeLine(blocks[i], place);
+        if (line) {
+          place.line = line.index;
+          place.offset -= line.top;
+          place.height = line.height;
+        }
+      }
+      return place;
     }
-    return { index: blocks.length };
+    return frame ? bookPassage(from) : { index: blocks.length };
+  }
+  function passageOffset(place, height, block) {
+    var line = block && place.line != null && codeLine(block, place);
+    if (line) height = line.height;
+    var offset = place.offset > 0 ? place.offset * height / place.height : place.offset;
+    return line ? line.top + offset : offset;
   }
   function restorePassage(to, place) {
     if (to._book) {
@@ -790,10 +851,10 @@
     if (!place) { to.scrollTop = 0; return; }
     var blocks = passageBlocks(to);
     if (!blocks[place.index]) { to.scrollTop = to.scrollHeight; return; }
-    var target = passageBox(blocks, place.index), offset = place.offset;
-    if (offset > 0) offset *= target.height / place.height;
+    var target = passageBox(blocks, place.index);
     // WebKit truncates fractional offsets. Round once so repeated type
     // changes don't walk the same paragraph down the page.
+    var offset = passageOffset(place, target.height, blocks[place.index]);
     to.scrollTop = Math.round(to.scrollTop + target.top - readingEdge(to) + offset);
   }
 
@@ -804,10 +865,9 @@
     var x = book.flow.scrollLeft + rect.left - book.flow.getBoundingClientRect().left;
     return Math.floor(x / book.step);
   }
-  // A horizontally scrolled cell can lie several columns away from the
-  // page it belongs to. Use its table for the page coordinate.
+  // A scrolled cell can lie several columns away from its page.
   function pageBlock(element) {
-    return element.closest("table") || element;
+    return element.closest(".reader-table") || element;
   }
   // A paragraph can start near the foot of a page and continue over
   // several columns. Its fragments need not be equal in height.
@@ -815,11 +875,16 @@
     if (!place) return 0;
     var block = passageBlocks(reader)[place.index];
     if (!block) return reader._book.last;
-    var rects = pageBlock(block).getClientRects(), height = 0, part = 0;
+    var frame = pageBlock(block), rects = frame.getClientRects(), height = 0, part = 0;
     if (!rects.length) return 0;
-    if (place.offset > 0) {
+    if (frame.matches(".reader-table, pre") && frame.scrollHeight > frame.clientHeight) {
+      var target = frameBox(frame, block);
+      frame.scrollTop = Math.round(target.top + passageOffset(place, target.height, block));
+      frame._readingTop = frame.scrollTop;
+    }
+    if (rects.length > 1 && place.offset > 0) {
       for (var j = 0; j < rects.length; j++) height += rects[j].height;
-      var offset = height * place.offset / place.height;
+      var offset = passageOffset(place, height);
       while (part + 1 < rects.length && offset >= rects[part].height) offset -= rects[part++].height;
     }
     return bookColumn(reader._book, rects[part]);
@@ -832,14 +897,27 @@
     book.last = 2 * Math.floor((book.count - 1) / 2);
     return book;
   }
+  function bookMark(reader) {
+    var book = reader._book;
+    // Turning away leaves a listing or table scrolled. On return, use
+    // the visible content before falling back to the start of the spread.
+    var frames = book.flow.querySelectorAll(":is(pre, .reader-table)[tabindex]");
+    for (var f = 0; f < frames.length; f++) {
+      if (!frames[f].scrollTop) continue;
+      var page = bookColumn(book, frames[f].getBoundingClientRect());
+      if (page === book.page || page === book.page + 1) return { frame: frames[f] };
+    }
+    return bookPassage(reader);
+  }
   function bookPassage(reader) {
-    var book = reader._book, blocks = passageBlocks(reader);
+    var book = reader._book;
     if (!book.page) return null;
-    var left = book.flow.getBoundingClientRect().left;
+    var left = book.flow.getBoundingClientRect().left, blocks = passageBlocks(reader);
     for (var i = 0; i < blocks.length; i++) {
       var rects = pageBlock(blocks[i]).getClientRects();
       if (!rects.length || rects[rects.length - 1].left < left) continue;
-      if (blocks[i + 1] && blocks[i].contains(blocks[i + 1]) && blocks[i + 1].getBoundingClientRect().left < left) continue;
+      var next = blocks[i + 1];
+      if (next && blocks[i].contains(next) && pageBlock(next).getBoundingClientRect().left < left) continue;
       var height = 0, offset = 0;
       for (var j = 0; j < rects.length; j++) {
         height += rects[j].height;
@@ -853,7 +931,7 @@
     var book = reader._book, nav = reader.querySelector(".reader-pages");
     book.page = Math.max(0, Math.min(book.last, 2 * Math.floor(column / 2)));
     book.flow.scrollLeft = Math.round(book.step * book.page);
-    book.mark = place === undefined ? bookPassage(reader) : place;
+    book.mark = place === undefined ? bookMark(reader) : place;
     nav.querySelector('[value="-1"]').disabled = book.page === 0;
     nav.querySelector('[value="1"]').disabled = book.page === book.last;
     var pages = String(book.page + 1);
@@ -871,16 +949,17 @@
     if (e.key === " " && e.target.closest && !e.target.closest("button, summary")) delta = e.shiftKey ? -2 : 2;
     if (!delta) return;
     var reader = document.querySelector(".reader-backdrop:not([inert])");
-    if (!reader || !reader._book || reader.querySelector(":popover-open")) return;
-    e.preventDefault();
-    // WebKit can focus the scrollable table without scrolling it on
-    // arrow keys. Leave some overlap so the reader can follow a row.
-    var table = e.target.closest && e.target.closest("table[tabindex]");
-    if (table && e.key.startsWith("Arrow") && table.scrollWidth > table.clientWidth) {
-      table.scrollLeft += Math.sign(delta) * table.clientWidth * .8;
-    } else if (table && !e.key.startsWith("Arrow") && table.scrollHeight > table.clientHeight) {
-      table.scrollTop += Math.sign(delta) * table.clientHeight * .8;
+    if (!reader || reader.querySelector(".reader-head :popover-open")) return;
+    // WebKit can focus a scroller without moving it on arrow keys.
+    // Leave some overlap so the reader can follow a row.
+    var block = e.target.closest && e.target.closest(".reader-panel :is(.reader-table, pre)[tabindex]");
+    if (block && e.key.startsWith("Arrow") && block.scrollWidth > block.clientWidth) {
+      block.scrollLeft += Math.sign(delta) * block.clientWidth * .8;
+    } else if (!reader._book) return;
+    else if (block && !e.key.startsWith("Arrow") && block.scrollHeight > block.clientHeight) {
+      block.scrollTop += Math.sign(delta) * block.clientHeight * .8;
     } else movePages(reader, delta);
+    e.preventDefault();
   });
   function mountPageTurns(reader) {
     reader.querySelector(".reader-pages").addEventListener("click", function (e) {
@@ -897,7 +976,7 @@
     // Treat a trackpad gesture and its momentum as one page turn.
     var lastWheel = 0, distance = 0, turned = false;
     reader.addEventListener("wheel", function (e) {
-      if (!reader._book || e.ctrlKey || e.target.closest(".paper-menu, pre, table[tabindex]")) return;
+      if (!reader._book || e.ctrlKey || e.target.closest(".paper-menu, pre, .reader-table[tabindex]")) return;
       if (e.timeStamp - lastWheel > 175) { distance = 0; turned = false; }
       lastWheel = e.timeStamp;
       distance += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
@@ -916,23 +995,86 @@
     if (prefs && prefs.layout === "book") layout = "book";
   } catch (_) { /* use the defaults when storage is unavailable */ }
 
+  // A filtered table clips fixed descendants. Keep the card in its link's
+  // focus and hover subtree, but paint it in the browser's top layer.
+  function mountTablePreview(card) {
+    if (card.hasAttribute("popover")) return;
+    card.popover = "manual";
+    var host = card.parentElement, reader = host.closest(".reader-backdrop");
+    function place() { positionTablePreview(card); }
+    function sync(e) {
+      if (e && host.contains(e.relatedTarget)) return;
+      // Chrome can clear the host's :focus-within while focusing the
+      // top-layer title between mouse-down and mouse-up.
+      if (host.contains(document.activeElement) || host.matches(":hover") || card.matches(":hover")) {
+        reader.addEventListener("scroll", place, true);
+        place();
+      } else {
+        reader.removeEventListener("scroll", place, true);
+        card.hidePopover();
+      }
+    }
+    ["mouseenter", "mouseleave", "focusin", "focusout"].forEach(function (event) {
+      host.addEventListener(event, sync);
+    });
+    sync();
+  }
+  function positionTablePreview(card) {
+    // Focus can remain on the link after scrolling its table or turning a page.
+    var link = card.previousElementSibling.getBoundingClientRect();
+    var frame = card.closest(".reader-table").getBoundingClientRect();
+    var visible = link.right > Math.max(0, frame.left) && link.left < Math.min(innerWidth, frame.right) &&
+      link.bottom > Math.max(0, frame.top) && link.top < Math.min(innerHeight, frame.bottom);
+    if (!card.togglePopover(visible)) return;
+    // WebKit can anchor to the edge of the scrollport instead of the
+    // link. Leave no gap for the pointer to cross on its way to the title.
+    var box = card.getBoundingClientRect();
+    var above = link.top - box.height;
+    card.style.top = (above >= 0 ? above : link.bottom) + "px";
+    card.style.left = Math.max(0, Math.min(link.left, innerWidth - box.width)) + "px";
+  }
+  function mountReaderBlocks(reader) {
+    var article = reader.querySelector(".doc-body");
+    article.querySelectorAll("table").forEach(function (table) {
+      if (table.parentElement.matches(".reader-table")) return;
+      var frame = document.createElement("div");
+      frame.className = "reader-table";
+      table.before(frame);
+      frame.appendChild(table);
+    });
+    var frames = article.querySelectorAll(".reader-table, pre");
+    // A vertical scroll inside a spread moves the passage. Resolve the
+    // row only when leaving or reflowing, never on each wheel event.
+    frames.forEach(function (frame) {
+      frame.addEventListener("scroll", function () {
+        if (reader._book && frame.scrollTop !== frame._readingTop) reader._book.mark = { frame: frame };
+        frame._readingTop = frame.scrollTop;
+      });
+    });
+    return function updateBlockFocus() {
+      article.querySelectorAll(".preview-card:popover-open").forEach(positionTablePreview);
+      frames.forEach(function (frame) {
+        frame._readingTop = frame.scrollTop;
+        if (frame.scrollWidth > frame.clientWidth || frame.scrollHeight > frame.clientHeight) {
+          frame.tabIndex = 0;
+        } else frame.removeAttribute("tabindex");
+      });
+    };
+  }
   function mountReaderType(reader) {
     var panel = reader.querySelector(".reader-panel"), menu = reader.querySelector(".reader-type");
     // The masthead is inert. Reuse its one scheme form and pending choice.
     var scheme = document.querySelector(".masthead form.scheme");
     if (scheme) menu.appendChild(scheme);
     mountPageTurns(reader);
+    var updateBlockFocus = mountReaderBlocks(reader);
     function typeset() {
       panel.style.setProperty("--reader-size", typeSize / 16 + "rem");
       panel.dataset.width = lineWidth;
       panel.dataset.layout = bookRoom.matches ? layout : "single";
       menu.querySelector(".reader-layout").hidden = !bookRoom.matches;
       reader._book = panel.dataset.layout === "book" ? measureBook(reader) : null;
-      panel.querySelectorAll(".doc-body table").forEach(function (table) {
-        if (reader._book && (table.scrollWidth > table.clientWidth || table.scrollHeight > table.clientHeight)) {
-          table.tabIndex = 0;
-        } else table.removeAttribute("tabindex");
-      });
+      updateBlockFocus();
       menu.querySelector("output").value = typeSize;
       menu.querySelector('[value="-1"]').disabled = typeSize === 15;
       menu.querySelector('[value="1"]').disabled = typeSize === 28;
@@ -951,7 +1093,12 @@
       lastPosition = readerPosition(reader);
       showProgress(reader);
     }
-    menu.addEventListener("beforetoggle", function () { lastPosition = undefined; });
+    var opener = menu.previousElementSibling, hint = opener.title;
+    menu.addEventListener("beforetoggle", function (e) {
+      lastPosition = undefined;
+      // The native tooltip can cover the size controls while Aa is open.
+      opener.title = e.newState === "open" ? "" : hint;
+    });
     menu.addEventListener("click", function (e) {
       var button = e.target.closest(".reader-size button, .reader-width button, .reader-layout button");
       if (!button) return;
@@ -965,6 +1112,7 @@
     reader._reflow = function () {
       if (layout === "book") { reflow(); return; }
       menu.querySelector(".reader-layout").hidden = !bookRoom.matches;
+      updateBlockFocus();
       showProgress(reader);
     };
     // Images without intrinsic dimensions can change the page count.
@@ -2955,6 +3103,7 @@
     if (t.matches && t.matches('.preview-host > a[href^="/t/"] + .preview-card')) {
       var title = t.querySelector(".preview-title a");
       if (title) title.href = t.previousElementSibling.href;
+      if (title && t.closest(".reader-table")) mountTablePreview(t);
     }
     if (t.matches && t.matches("#activity-people .presence")) {
       var count = t.closest("#activity-people").previousElementSibling.querySelector(".pulse-total");
