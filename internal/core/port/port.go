@@ -126,6 +126,9 @@ type Editor interface {
 	// fresh content (focused-live). A stale non-zero ExpectedVersion returns a
 	// *domain.MergeCandidate instead, with nothing committed.
 	Publish(ctx context.Context, req domain.PublishRequest) (domain.Document, *domain.MergeCandidate, error)
+	// MergeFields merges req's metadata with the edition at newerVersion, so
+	// saving a candidate does not undo another editor's changes unseen.
+	MergeFields(ctx context.Context, req domain.PublishRequest, newerVersion int) (domain.MetaFields, error)
 	// Append adds body to the end of the document at (world, path) and returns
 	// the re-read result (focused-live). The lightweight "add to" — metadata is
 	// preserved, the version auto-resolves.

@@ -73,7 +73,6 @@ type MergeCandidate struct {
 	Body             string
 	PublishAtVersion int
 	HasMarkers       bool
-	Fields           MetaFields
 }
 
 // MetaFields are the metadata controls of the edit form.
@@ -92,11 +91,9 @@ type PublishResult struct {
 	Merge   *MergeCandidate
 }
 
-// PublishMeta is the out-of-band metadata a write carries (ADR 0005 decision
-// 11; the demarkus metadata channel). It maps to mark_publish's metadata object
-// — never a body frontmatter fence. Status rides Tags as the status: axis, so
-// it is not a separate field here. Importance is the raw 0–1 string so the
-// editor round-trips what the catalog holds; an empty field clears it.
+// PublishMeta travels out of band, never as a body fence (ADR 0005 decision
+// 11). Status rides Tags; Importance stays the raw 0–1 string so an edit
+// round-trips what the catalog holds. An empty field clears it.
 type PublishMeta struct {
 	Title      string
 	Tags       []string

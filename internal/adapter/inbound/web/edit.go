@@ -356,13 +356,15 @@ func (h *EditHandler) SaveEdit(c *echo.Context) error {
 		Importance: strings.TrimSpace(c.FormValue("importance")),
 	}
 
-	_, merge, err := h.editor.Publish(c.Request().Context(), domain.PublishRequest{
+	ctx := c.Request().Context()
+	edit := domain.PublishRequest{
 		World:           world,
 		Path:            p,
 		Body:            body,
 		Meta:            meta,
 		ExpectedVersion: version,
-	})
+	}
+	_, merge, err := h.editor.Publish(ctx, edit)
 	if err == nil && merge == nil {
 		// Real POST (the form opts out of hx-boost), so a 303 is a normal
 		// browser redirect — back onto the carried trail, or the document.
@@ -383,14 +385,18 @@ func (h *EditHandler) SaveEdit(c *echo.Context) error {
 		Statuses:   editStatuses,
 	}
 	vm.Trail, vm.TrailPane = trailParams(c.FormValue("trail"), c.FormValue("tpane"))
+	var fields domain.MetaFields
 	if merge != nil {
+		fields, err = h.editor.MergeFields(ctx, edit, merge.PublishAtVersion)
+	}
+	if merge != nil && err == nil {
 		// The document changed under the editor; the broker merged our edits
 		// into a candidate rather than failing. Re-render with the merged body
 		// and the version to resolve at — saving again commits the merge. Not
 		// an error: a 409 with the work preserved and advanced, not lost.
 		vm.Body = merge.Body
 		vm.Version = merge.PublishAtVersion
-		vm.setFields(&merge.Fields)
+		vm.setFields(&fields)
 		vm.Notice = mergeNotice(merge.HasMarkers)
 		return h.renderEdit(c, http.StatusConflict, &vm)
 	}

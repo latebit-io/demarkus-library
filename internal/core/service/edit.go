@@ -58,9 +58,6 @@ func (s *ReadingService) Publish(ctx context.Context, req domain.PublishRequest)
 		return domain.Document{}, nil, err
 	}
 	if res.Merge != nil {
-		if res.Merge.Fields, err = s.mergedFields(ctx, &req, res.Merge.PublishAtVersion); err != nil {
-			return domain.Document{}, nil, err
-		}
 		return domain.Document{}, res.Merge, nil
 	}
 	s.invalidateTopology(domain.Change{World: req.World, Path: req.Path})
@@ -98,16 +95,17 @@ func (s *ReadingService) Append(ctx context.Context, world, path, body string) (
 	return s.Read(ctx, world, path)
 }
 
-// mergedFields keeps another editor's field changes unless req changed the
-// same field: saving the candidate would otherwise undo them unseen.
-func (s *ReadingService) mergedFields(ctx context.Context, req *domain.PublishRequest, newerVersion int) (domain.MetaFields, error) {
-	opened, err := s.EditDraft(ctx, req.World, req.Path+"/v"+strconv.Itoa(req.ExpectedVersion))
+// MergeFields takes the newer edition's value for each field req left as it
+// was in the edition it was opened from.
+func (s *ReadingService) MergeFields(ctx context.Context, req domain.PublishRequest, newerVersion int) (domain.MetaFields, error) {
+	openedPath, newerPath := req.Path+"/v"+strconv.Itoa(req.ExpectedVersion), req.Path+"/v"+strconv.Itoa(newerVersion)
+	opened, err := s.EditDraft(ctx, req.World, openedPath)
 	if err != nil {
-		return domain.MetaFields{}, fmt.Errorf("merge fields: %w", err)
+		return domain.MetaFields{}, fmt.Errorf("merge fields: opened edition %s%s: %w", req.World, openedPath, err)
 	}
-	newer, err := s.EditDraft(ctx, req.World, req.Path+"/v"+strconv.Itoa(newerVersion))
+	newer, err := s.EditDraft(ctx, req.World, newerPath)
 	if err != nil {
-		return domain.MetaFields{}, fmt.Errorf("merge fields: %w", err)
+		return domain.MetaFields{}, fmt.Errorf("merge fields: newer edition %s%s: %w", req.World, newerPath, err)
 	}
 	tags, status := splitStatusAxis(req.Meta.Tags)
 	return domain.MetaFields{
