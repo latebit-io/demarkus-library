@@ -234,24 +234,16 @@ func (g *Gateway) LookupAll(ctx context.Context, q domain.LookupQuery) (domain.R
 // fence; ADR 0005 decision 11). The result carries the new version, or a merge
 // candidate when an edit raced a newer version.
 func (g *Gateway) Publish(ctx context.Context, req domain.PublishRequest) (domain.PublishResult, error) {
-	metadata := map[string]string{}
-	if req.Meta.Title != "" {
-		metadata["title"] = req.Meta.Title
+	edited, err := g.editedVersion(ctx, &req)
+	if err != nil {
+		return domain.PublishResult{}, err
 	}
-	if len(req.Meta.Tags) > 0 {
-		metadata["tags"] = strings.Join(req.Meta.Tags, ",")
-	}
-	if req.Meta.Importance != "" {
-		metadata["importance"] = req.Meta.Importance
-	}
-	if req.ExpectedVersion > 0 {
-		edited, err := g.editedVersion(ctx, &req)
-		if err != nil {
-			return domain.PublishResult{}, err
-		}
-		metadata = keepMetadata(edited.Metadata, metadata)
-		req.Body = keepNewlines(edited.Body, req.Body)
-	}
+	metadata := keepMetadata(edited.Metadata, map[string]string{
+		"title":      req.Meta.Title,
+		"tags":       strings.Join(req.Meta.Tags, ","),
+		"importance": req.Meta.Importance,
+	})
+	req.Body = keepNewlines(edited.Body, req.Body)
 	// on_conflict by intent: a create (version 0) wants a path-taken conflict to
 	// be a hard error ("already exists"), so "fail"; an edit (non-zero version)
 	// wants the broker to three-way-merge a stale write into a candidate the
@@ -286,8 +278,11 @@ func (g *Gateway) Publish(ctx context.Context, req domain.PublishRequest) (domai
 	return domain.PublishResult{Version: version}, nil
 }
 
-// editedVersion reads the version an edit replaces, empty when missing.
+// editedVersion is empty for a create or a missing version.
 func (g *Gateway) editedVersion(ctx context.Context, req *domain.PublishRequest) (domain.RawDocument, error) {
+	if req.ExpectedVersion <= 0 {
+		return domain.RawDocument{}, nil
+	}
 	path := protocol.VersionPath(req.Path, req.ExpectedVersion)
 	edited, err := g.Fetch(ctx, req.World, path)
 	if errors.Is(err, domain.ErrNotFound) {
@@ -307,18 +302,19 @@ func keepNewlines(stored, body string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\n", "\r\n")
 }
 
-// keepMetadata adds the stored keys the form does not show.
+// keepMetadata sends cleared fields empty: gateways keep omitted keys.
 func keepMetadata(stored, form map[string]string) map[string]string {
 	kept := docwrite.Carried(stored)
 	for _, key := range notKept {
 		delete(kept, key)
 	}
 	maps.Copy(kept, form)
+	maps.DeleteFunc(kept, func(key, value string) bool { return value == "" && stored[key] == "" })
 	return kept
 }
 
-// notKept: the form's fields, mark_fetch's own lines, the check override.
-var notKept = []string{"title", "tags", "importance", "drift", contentcheck.WarningKey, contentcheck.OverrideKey}
+// notKept: mark_fetch's own lines, the check override.
+var notKept = []string{"drift", contentcheck.WarningKey, contentcheck.OverrideKey}
 
 // mergeCandidate decodes a candidate; an unusable one is an error.
 func mergeCandidate(answer toolAnswer) (*domain.MergeCandidate, error) {
