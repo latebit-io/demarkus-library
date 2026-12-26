@@ -1,7 +1,10 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
@@ -85,6 +88,69 @@ func TestPublishPropagatesConflict(t *testing.T) {
 		Publish(t.Context(), domain.PublishRequest{World: "root", Path: "/x.md", Body: "body", ExpectedVersion: 1})
 	if err != domain.ErrConflict {
 		t.Errorf("err = %v, want ErrConflict (no re-read, surfaced to the desk)", err)
+	}
+}
+
+// editionGateway answers a fetch with the metadata of that path.
+type editionGateway struct {
+	fakeGateway
+	editions map[string]map[string]string
+}
+
+func (g editionGateway) Fetch(_ context.Context, _, path string) (domain.RawDocument, error) {
+	meta, ok := g.editions[path]
+	if !ok {
+		return domain.RawDocument{}, domain.ErrNotFound
+	}
+	return domain.RawDocument{Path: path, Metadata: meta}, nil
+}
+
+func TestMergeFieldsKeepsBothEditorsChanges(t *testing.T) {
+	opened := map[string]string{"version": "7", "title": "Old", "tags": "a,b,status:draft"}
+	newer := map[string]string{"version": "9", "title": "Theirs", "tags": "a,c,status:wip", "importance": "0.8"}
+	for name, tc := range map[string]struct {
+		mine domain.PublishMeta
+		want domain.MetaFields
+	}{
+		"untouched": {
+			domain.PublishMeta{Title: "Old", Tags: []string{"a", "b", "status:draft"}},
+			domain.MetaFields{Title: "Theirs", Tags: []string{"a", "c"}, Importance: "0.8", Status: "wip"},
+		},
+		"changed": {
+			domain.PublishMeta{Title: "Mine", Tags: []string{"b", "d", "status:accepted"}, Importance: "0.2"},
+			domain.MetaFields{Title: "Mine", Tags: []string{"c", "d"}, Importance: "0.2", Status: "accepted"},
+		},
+		"cleared": {
+			domain.PublishMeta{},
+			domain.MetaFields{Tags: []string{"c"}, Importance: "0.8"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gw := editionGateway{editions: map[string]map[string]string{"/x.md/v7": opened, "/x.md/v9": newer}}
+			got, err := NewReadingService(gw, fakeRenderer{}, nil).
+				MergeFields(t.Context(), domain.PublishRequest{World: "root", Path: "/x.md", Meta: tc.mine, ExpectedVersion: 7}, 9)
+			if err != nil {
+				t.Fatalf("MergeFields: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("fields = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMergeFieldsNamesTheUnreadEdition(t *testing.T) {
+	for name, editions := range map[string]map[string]map[string]string{
+		"root/x.md/v7": {"/x.md/v9": {"version": "9"}},
+		"root/x.md/v9": {"/x.md/v7": {"version": "7"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewReadingService(editionGateway{editions: editions}, fakeRenderer{}, nil).
+				MergeFields(t.Context(), domain.PublishRequest{World: "root", Path: "/x.md", ExpectedVersion: 7}, 9)
+			if !errors.Is(err, domain.ErrNotFound) || !strings.Contains(err.Error(), name) {
+				t.Errorf("err = %v, want it to name %s", err, name)
+			}
+		})
 	}
 }
 

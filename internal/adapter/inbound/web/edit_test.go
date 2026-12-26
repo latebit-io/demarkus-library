@@ -120,8 +120,8 @@ func TestSaveEditMergeCandidateReRenders(t *testing.T) {
 		Body:             "intro\n<<<<<<< yours\nmine\n=======\ntheirs\n>>>>>>> current\n",
 		PublishAtVersion: 9,
 		HasMarkers:       true,
-	}}
-	form := url.Values{"version": {"7"}, "body": {"mine"}}
+	}, mergeFields: domain.MetaFields{Title: "Their title", Tags: []string{"a", "c"}, Importance: "0.8", Status: "wip"}}
+	form := url.Values{"version": {"7"}, "body": {"mine"}, "title": {"Old title"}, "tags": {"a"}}
 	rec := postForm(authedApp(t, svc), "/w/root/edit/x.md", form)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409", rec.Code)
@@ -131,6 +131,7 @@ func TestSaveEditMergeCandidateReRenders(t *testing.T) {
 		"some lines conflict",      // the merge notice (HasMarkers branch)
 		`name="version" value="9"`, // re-publish at the broker's resolve version
 		"theirs",                   // the merged body, dropped into the textarea
+		`value="Their title"`, `value="a, c"`, `value="0.8"`, `value="wip" selected`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("merge re-render missing %q", want)
@@ -139,6 +140,18 @@ func TestSaveEditMergeCandidateReRenders(t *testing.T) {
 	// The conflict banner (error) must NOT show — a merge is not an error.
 	if strings.Contains(body, "changed since you opened it") {
 		t.Errorf("merge candidate should not render the conflict error banner")
+	}
+}
+
+func TestSaveEditWithoutMergedFieldsKeepsTheSubmittedForm(t *testing.T) {
+	svc := &fakeReading{publishCand: &domain.MergeCandidate{Body: "merged", PublishAtVersion: 9}, mergeErr: errors.New("world unreachable")}
+	form := url.Values{"version": {"7"}, "body": {"my words"}, "title": {"My title"}}
+	rec := postForm(authedApp(t, svc), "/w/root/edit/x.md", form)
+	body := rec.Body.String()
+	for _, want := range []string{`name="version" value="7"`, "my words", `value="My title"`, "Save failed"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("re-render (status %d) missing %q", rec.Code, want)
+		}
 	}
 }
 

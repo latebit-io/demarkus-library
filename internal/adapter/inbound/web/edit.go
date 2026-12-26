@@ -62,6 +62,13 @@ type editVM struct {
 	LiveURL    string // the edition stream that warns of a newer edition; empty ⇒ none
 }
 
+func (v *editVM) setFields(fields *domain.MetaFields) {
+	v.DocTitle = fields.Title
+	v.Tags = strings.Join(fields.Tags, ", ")
+	v.Importance = fields.Importance
+	v.Status = fields.Status
+}
+
 // DocURL is the document's standalone page, where the warning's link opens
 // the newer edition without leaving the editor.
 func (v *editVM) DocURL() string {
@@ -128,18 +135,15 @@ func (h *EditHandler) EditForm(c *echo.Context) error {
 		return presentError(c, err, world, p)
 	}
 	vm := editVM{
-		Title:      "Edit: " + p,
-		World:      world,
-		WorldPath:  url.PathEscape(world),
-		Path:       p,
-		Body:       draft.Body,
-		DocTitle:   draft.Title,
-		Tags:       strings.Join(draft.Tags, ", "),
-		Importance: draft.Importance,
-		Status:     draft.Status,
-		Version:    draft.Version,
-		Statuses:   editStatuses,
+		Title:     "Edit: " + p,
+		World:     world,
+		WorldPath: url.PathEscape(world),
+		Path:      p,
+		Body:      draft.Body,
+		Version:   draft.Version,
+		Statuses:  editStatuses,
 	}
+	vm.setFields(&draft.MetaFields)
 	vm.Trail, vm.TrailPane = trailParams(c.QueryParam("trail"), c.QueryParam("tpane"))
 	return h.renderEdit(c, http.StatusOK, &vm)
 }
@@ -352,13 +356,15 @@ func (h *EditHandler) SaveEdit(c *echo.Context) error {
 		Importance: strings.TrimSpace(c.FormValue("importance")),
 	}
 
-	_, merge, err := h.editor.Publish(c.Request().Context(), domain.PublishRequest{
+	ctx := c.Request().Context()
+	edit := domain.PublishRequest{
 		World:           world,
 		Path:            p,
 		Body:            body,
 		Meta:            meta,
 		ExpectedVersion: version,
-	})
+	}
+	_, merge, err := h.editor.Publish(ctx, edit)
 	if err == nil && merge == nil {
 		// Real POST (the form opts out of hx-boost), so a 303 is a normal
 		// browser redirect — back onto the carried trail, or the document.
@@ -379,13 +385,18 @@ func (h *EditHandler) SaveEdit(c *echo.Context) error {
 		Statuses:   editStatuses,
 	}
 	vm.Trail, vm.TrailPane = trailParams(c.FormValue("trail"), c.FormValue("tpane"))
+	var fields domain.MetaFields
 	if merge != nil {
+		fields, err = h.editor.MergeFields(ctx, edit, merge.PublishAtVersion)
+	}
+	if merge != nil && err == nil {
 		// The document changed under the editor; the broker merged our edits
 		// into a candidate rather than failing. Re-render with the merged body
 		// and the version to resolve at — saving again commits the merge. Not
 		// an error: a 409 with the work preserved and advanced, not lost.
 		vm.Body = merge.Body
 		vm.Version = merge.PublishAtVersion
+		vm.setFields(&fields)
 		vm.Notice = mergeNotice(merge.HasMarkers)
 		return h.renderEdit(c, http.StatusConflict, &vm)
 	}

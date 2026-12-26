@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -92,6 +93,49 @@ func (s *ReadingService) Append(ctx context.Context, world, path, body string) (
 	}
 	s.invalidateTopology(domain.Change{World: world, Path: path})
 	return s.Read(ctx, world, path)
+}
+
+// MergeFields takes the newer edition's value for each field req left as it
+// was in the edition it was opened from.
+func (s *ReadingService) MergeFields(ctx context.Context, req domain.PublishRequest, newerVersion int) (domain.MetaFields, error) {
+	openedPath, newerPath := req.Path+"/v"+strconv.Itoa(req.ExpectedVersion), req.Path+"/v"+strconv.Itoa(newerVersion)
+	opened, err := s.EditDraft(ctx, req.World, openedPath)
+	if err != nil {
+		return domain.MetaFields{}, fmt.Errorf("merge fields: opened edition %s%s: %w", req.World, openedPath, err)
+	}
+	newer, err := s.EditDraft(ctx, req.World, newerPath)
+	if err != nil {
+		return domain.MetaFields{}, fmt.Errorf("merge fields: newer edition %s%s: %w", req.World, newerPath, err)
+	}
+	tags, status := splitStatusAxis(req.Meta.Tags)
+	return domain.MetaFields{
+		Title:      mergedField(opened.Title, req.Meta.Title, newer.Title),
+		Tags:       mergedTags(opened.Tags, tags, newer.Tags),
+		Importance: mergedField(opened.Importance, req.Meta.Importance, newer.Importance),
+		Status:     mergedField(opened.Status, status, newer.Status),
+	}, nil
+}
+
+func mergedField(opened, mine, newer string) string {
+	if strings.TrimSpace(mine) == strings.TrimSpace(opened) {
+		return newer
+	}
+	return mine
+}
+
+func mergedTags(opened, mine, newer []string) []string {
+	var tags []string
+	for _, tag := range newer {
+		if slices.Contains(mine, tag) || !slices.Contains(opened, tag) {
+			tags = append(tags, tag)
+		}
+	}
+	for _, tag := range mine {
+		if !slices.Contains(opened, tag) && !slices.Contains(tags, tag) {
+			tags = append(tags, tag)
+		}
+	}
+	return tags
 }
 
 // splitStatusAxis separates the status: axis tag (the trust-signal badge) from

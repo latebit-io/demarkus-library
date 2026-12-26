@@ -722,8 +722,9 @@ func TestEditKeepsTheMetadataItDoesNotShow(t *testing.T) {
 		form domain.PublishMeta
 		sent map[string]string
 	}{
-		"changed": {domain.PublishMeta{Title: "New", Tags: []string{"new"}, Importance: "0.9"}, map[string]string{"title": "New", "tags": "new", "importance": "0.9"}},
-		"cleared": {domain.PublishMeta{}, nil},
+		"changed":     {domain.PublishMeta{Title: "New", Tags: []string{"new"}, Importance: "0.9"}, map[string]string{"title": "New", "tags": "new", "importance": "0.9"}},
+		"cleared":     {domain.PublishMeta{}, map[string]string{"title": "", "tags": "", "importance": ""}},
+		"one cleared": {domain.PublishMeta{Title: "Old", Tags: []string{"old"}}, map[string]string{"title": "Old", "tags": "old", "importance": ""}},
 	} {
 		_, err := g.Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "new", ExpectedVersion: 7, Meta: tc.form})
 		want := maps.Clone(kept)
@@ -731,6 +732,18 @@ func TestEditKeepsTheMetadataItDoesNotShow(t *testing.T) {
 		if got, _ := fc.gotArgs["metadata"].(map[string]string); err != nil || !maps.Equal(got, want) {
 			t.Errorf("%s: metadata = %v (err %v), want %v", name, got, err, want)
 		}
+	}
+}
+
+func TestEditSendsNoBlankForAFieldWithoutAValue(t *testing.T) {
+	for name, version := range map[string]int{"edit": 7, "create": 0} {
+		t.Run(name, func(t *testing.T) {
+			fc := &fakeCaller{text: "status: ok\nversion: 8\n", stored: "status: ok\nversion: 7\nimportance: \ntags: old\n\nold body\n"}
+			_, err := (&Gateway{caller: fc}).Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "new", ExpectedVersion: version, Meta: domain.PublishMeta{Tags: []string{"old"}}})
+			if got, _ := fc.gotArgs["metadata"].(map[string]string); err != nil || !maps.Equal(got, map[string]string{"tags": "old"}) {
+				t.Errorf("metadata = %v (err %v), want the tags only", got, err)
+			}
+		})
 	}
 }
 

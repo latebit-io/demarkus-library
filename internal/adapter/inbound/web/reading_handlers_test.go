@@ -38,6 +38,8 @@ type fakeReading struct {
 	editErr      error
 	publishErr   error
 	publishCand  *domain.MergeCandidate // when set, Publish returns this merge candidate
+	mergeFields  domain.MetaFields
+	mergeErr     error
 	gotBody      string
 	gotMeta      domain.PublishMeta
 	gotVersion   int
@@ -215,6 +217,10 @@ func (f *fakeReading) Preview(markdown string) (domain.Rendered, error) {
 		markdown = strings.TrimLeft(markdown, "\n")
 	}
 	return domain.Rendered{Title: title, HTML: "<p>" + markdown + "</p>"}, nil
+}
+
+func (f *fakeReading) MergeFields(context.Context, domain.PublishRequest, int) (domain.MetaFields, error) {
+	return f.mergeFields, f.mergeErr
 }
 
 func (f *fakeReading) Publish(_ context.Context, req domain.PublishRequest) (domain.Document, *domain.MergeCandidate, error) {
