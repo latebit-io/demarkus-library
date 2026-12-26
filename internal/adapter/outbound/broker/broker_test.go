@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,11 +21,18 @@ import (
 
 	"github.com/latebit-io/demarkus-library/internal/adapter/bearer"
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
+	"github.com/latebit-io/demarkus/client/docwrite"
+	"github.com/latebit-io/demarkus/client/fetchtest"
+	"github.com/latebit-io/demarkus/client/mcpfmt"
+	"github.com/latebit-io/demarkus/protocol"
+	"github.com/latebit-io/demarkus/protocol/docframe"
+	"github.com/latebit-io/demarkus/protocol/hiddentext"
 )
 
 // fakeCaller scripts one tool response and records what the gateway sent.
 type fakeCaller struct {
 	text      string
+	stored    string // answers mark_fetch when set
 	isToolErr bool
 	err       error
 
@@ -34,8 +43,20 @@ type fakeCaller struct {
 
 func (f *fakeCaller) callTool(_ context.Context, token, tool string, args map[string]any) (text string, isToolError bool, err error) {
 	f.gotToken, f.gotTool, f.gotArgs = token, tool, args
+	if tool == "mark_fetch" && f.stored != "" {
+		return f.stored, false, nil
+	}
 	return f.text, f.isToolErr, f.err
 }
+
+type callerFunc func(tool string, args map[string]any) (string, error)
+
+func (f callerFunc) callTool(_ context.Context, _, tool string, args map[string]any) (text string, isToolError bool, err error) {
+	text, err = f(tool, args)
+	return text, false, err
+}
+
+const storedV7 = "status: ok\nversion: 7\n\nold body\n"
 
 func authedCtx(t *testing.T) context.Context {
 	t.Helper()
@@ -320,7 +341,9 @@ type mcpTestServer struct {
 	mu         sync.Mutex
 	streamable *mcpserver.StreamableHTTPServer
 	handshakes int  // server/discover, or initialize on the pre-2026 protocol
-	failNext   bool // 404 the next tools/call once (simulated session loss)
+	failNext   int  // answer the next tools/call with this HTTP status
+	loseNext   bool // run the next tools/call, then drop its answer
+	appends    int
 }
 
 func newMCPTestServer(t *testing.T) *mcpTestServer {
@@ -340,14 +363,23 @@ func newMCPTestServer(t *testing.T) *mcpTestServer {
 		if bytes.Contains(body, []byte(`"method":"server/discover"`)) || bytes.Contains(body, []byte(`"method":"initialize"`)) {
 			m.handshakes++
 		}
-		if m.failNext && bytes.Contains(body, []byte(`"method":"tools/call"`)) {
-			m.failNext = false
+		toolCall := bytes.Contains(body, []byte(`"method":"tools/call"`))
+		if status := m.failNext; status != 0 && toolCall {
+			m.failNext = 0
 			m.mu.Unlock()
-			http.Error(w, "session not found", http.StatusNotFound)
+			http.Error(w, "refused", status)
 			return
 		}
 		streamable := m.streamable
+		lose := m.loseNext && toolCall
+		if lose {
+			m.loseNext = false
+		}
 		m.mu.Unlock()
+		if lose {
+			streamable.ServeHTTP(httptest.NewRecorder(), r)
+			panic(http.ErrAbortHandler)
+		}
 		streamable.ServeHTTP(w, r)
 	})
 	m.ts = httptest.NewServer(gate)
@@ -369,6 +401,12 @@ func (m *mcpTestServer) restart() {
 			return mcp.NewToolResultText("status: ok\ntitle: Soul\n\n# Soul hub"), nil
 		},
 	)
+	srv.AddTool(mcp.NewTool("mark_append"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.appends++
+		return mcp.NewToolResultText(fmt.Sprintf("status: created v%d\nversion: %d\n", m.appends, m.appends)), nil
+	})
 	srv.AddTool(mcp.NewTool("mark_worlds"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return mcp.NewToolResultText("| world | url |\n|---|---|\n| root | mark://root/ |\n| soul | mark://soul/ |"), nil
 	})
@@ -437,7 +475,7 @@ func TestEndToEndSessionLost(t *testing.T) {
 		t.Fatalf("first Fetch: %v", err)
 	}
 	srv.mu.Lock()
-	srv.failNext = true
+	srv.failNext = http.StatusNotFound
 	srv.mu.Unlock()
 
 	raw, err := g.Fetch(ctx, "soul", "/index.md")
@@ -449,6 +487,81 @@ func TestEndToEndSessionLost(t *testing.T) {
 	}
 	if n := srv.handshakeCount(); n != 2 {
 		t.Errorf("handshake count = %d, want 2 (rebuild after loss)", n)
+	}
+}
+
+func (m *mcpTestServer) warmGateway(t *testing.T) (*Gateway, context.Context) {
+	t.Helper()
+	g := m.gateway()
+	t.Cleanup(g.Close)
+	ctx := bearer.WithToken(t.Context(), "good-token")
+	if _, err := g.Fetch(ctx, "soul", "/index.md"); err != nil {
+		t.Fatalf("warm up: %v", err)
+	}
+	return g, ctx
+}
+
+func TestEndToEndWriteIsNeverRunTwice(t *testing.T) {
+	for name, tc := range map[string]struct {
+		breaks  func(*mcpTestServer)
+		appends int
+		unknown bool
+	}{
+		"answer lost":  {func(m *mcpTestServer) { m.loseNext = true }, 1, true},
+		"session lost": {func(m *mcpTestServer) { m.failNext = http.StatusNotFound }, 1, false},
+		"rate limited": {func(m *mcpTestServer) { m.failNext = http.StatusTooManyRequests }, 1, false},
+		"proxy failed": {func(m *mcpTestServer) { m.failNext = http.StatusBadGateway }, 0, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := newMCPTestServer(t)
+			g, ctx := srv.warmGateway(t)
+			srv.mu.Lock()
+			tc.breaks(srv)
+			srv.mu.Unlock()
+			_, err := g.Append(ctx, "soul", "/log.md", "more")
+			if errors.Is(err, domain.ErrOutcomeUnknown) != tc.unknown || (err != nil) != tc.unknown {
+				t.Errorf("err = %v, want outcome unknown: %v", err, tc.unknown)
+			}
+			srv.mu.Lock()
+			if srv.appends != tc.appends {
+				t.Errorf("append ran %d times, want %d", srv.appends, tc.appends)
+			}
+			srv.mu.Unlock()
+		})
+	}
+}
+
+func TestEndToEndReadIsResentWhenItsAnswerIsLost(t *testing.T) {
+	srv := newMCPTestServer(t)
+	g := srv.gateway()
+	defer g.Close()
+	srv.mu.Lock()
+	srv.loseNext = true
+	srv.mu.Unlock()
+	if raw, err := g.Fetch(bearer.WithToken(t.Context(), "good-token"), "soul", "/index.md"); err != nil || raw.Body != "# Soul hub" {
+		t.Errorf("fetch = %+v, %v, want the resent answer", raw, err)
+	}
+}
+
+func TestEndToEndUnreachableBrokerIsAPlainFailure(t *testing.T) {
+	srv := newMCPTestServer(t)
+	g, ctx := srv.warmGateway(t)
+	srv.ts.Close()
+	if _, err := g.Append(ctx, "soul", "/log.md", "more"); err == nil || errors.Is(err, domain.ErrOutcomeUnknown) {
+		t.Errorf("err = %v, want a failure that says nothing was written", err)
+	}
+}
+
+func TestEndToEndTimedOutWriteIsUnconfirmed(t *testing.T) {
+	srv := newMCPTestServer(t)
+	g, ctx := srv.warmGateway(t)
+	srv.mu.Lock()
+	ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	_, err := g.Append(ctx, "soul", "/log.md", "more")
+	srv.mu.Unlock()
+	if !errors.Is(err, domain.ErrOutcomeUnknown) {
+		t.Errorf("err = %v, want ErrOutcomeUnknown", err)
 	}
 }
 
@@ -561,7 +674,7 @@ func TestWorldsEmptyUniverse(t *testing.T) {
 }
 
 func TestPublishBuildsArgsAndParsesVersion(t *testing.T) {
-	fc := &fakeCaller{text: "status: ok\nversion: 8\n"}
+	fc := &fakeCaller{stored: storedV7, text: "status: ok\nversion: 8\n"}
 	g := &Gateway{caller: fc}
 
 	res, err := g.Publish(authedCtx(t), domain.PublishRequest{
@@ -590,7 +703,7 @@ func TestPublishBuildsArgsAndParsesVersion(t *testing.T) {
 		t.Errorf("on_conflict = %v, want merge (a non-zero version is an edit)", fc.gotArgs["on_conflict"])
 	}
 	// Metadata travels in the metadata object, never the body.
-	meta, ok := fc.gotArgs["metadata"].(map[string]any)
+	meta, ok := fc.gotArgs["metadata"].(map[string]string)
 	if !ok {
 		t.Fatalf("metadata arg = %T, want map", fc.gotArgs["metadata"])
 	}
@@ -599,11 +712,78 @@ func TestPublishBuildsArgsAndParsesVersion(t *testing.T) {
 	}
 }
 
+func TestEditKeepsTheMetadataItDoesNotShow(t *testing.T) {
+	fc := &fakeCaller{text: "status: created v8 (was v7)\nversion: 8\n", stored: "status: ok\nversion: 7\nmodified: 2026-12-01T00:00:00Z\netag: abc\n" +
+		"agent: someone\nclassifier: flagged\ncontent-check-override: reviewed\ncontent-hash: sha256-1\ncontent-warning: steering\ndescription: How to: set up\ndrift: /a.md v1 is at v3\n" +
+		"importance: 0.4\nnote: ask Ops first\nrel-based-on: /a.md/v1\nretention: 3\ntags: old\ntitle: Old\ntype: Guide\nuser: a@example.com\n\nold body\n"}
+	g := &Gateway{caller: fc}
+	kept := map[string]string{"type": "Guide", "rel-based-on": "/a.md/v1", "description": "How to: set up", "note": "ask Ops first"}
+	for name, tc := range map[string]struct {
+		form domain.PublishMeta
+		sent map[string]string
+	}{
+		"changed": {domain.PublishMeta{Title: "New", Tags: []string{"new"}, Importance: "0.9"}, map[string]string{"title": "New", "tags": "new", "importance": "0.9"}},
+		"cleared": {domain.PublishMeta{}, nil},
+	} {
+		_, err := g.Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "new", ExpectedVersion: 7, Meta: tc.form})
+		want := maps.Clone(kept)
+		maps.Copy(want, tc.sent)
+		if got, _ := fc.gotArgs["metadata"].(map[string]string); err != nil || !maps.Equal(got, want) {
+			t.Errorf("%s: metadata = %v (err %v), want %v", name, got, err, want)
+		}
+	}
+}
+
+func TestEditKeepsTheDocumentsNewlines(t *testing.T) {
+	for stored, want := range map[string]string{
+		"# T\r\n\r\ntext\r\n": "# T\r\n\r\nedited\r\n",
+		"# T\r\n\r\nadded\n":  "# T\r\n\r\nedited\r\n",
+		"# T\n\ntext\n":       "# T\n\nedited\n",
+		"# T\n\npasted\r\n":   "# T\n\nedited\n",
+		"one line":            "# T\n\nedited\n",
+	} {
+		fc := &fakeCaller{text: "status: ok\nversion: 8\n", stored: "status: ok\nversion: 7\n\n" + docframe.Frame(stored)}
+		_, err := (&Gateway{caller: fc}).Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "# T\n\nedited\n", ExpectedVersion: 7})
+		if err != nil || fc.gotArgs["body"] != want {
+			t.Errorf("over %q: sent %q (err %v), want %q", stored, fc.gotArgs["body"], err, want)
+		}
+	}
+}
+
+func TestEditReadsTheVersionItReplaces(t *testing.T) {
+	var asked []string
+	record := func(tool string, args map[string]any) (string, error) {
+		asked = append(asked, fmt.Sprint(tool, " ", args["url"]))
+		return "status: not-found\n", nil
+	}
+	g := &Gateway{caller: callerFunc(record)}
+	_, err := g.Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "new", ExpectedVersion: 7})
+	if want := []string{"mark_fetch mark://root/x.md/v7", "mark_publish mark://root/x.md"}; !slices.Equal(asked, want) || !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("asked %v (err %v), want %v", asked, err, want)
+	}
+
+	asked = nil
+	g = &Gateway{caller: callerFunc(func(tool string, args map[string]any) (string, error) {
+		_, _ = record(tool, args) // The recorded answer is replaced by a failure.
+		return "", errors.New("connection reset")
+	})}
+	if _, err := g.Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "new", ExpectedVersion: 7}); err == nil || len(asked) != 1 {
+		t.Errorf("metadata unreadable: asked %v, err %v, want no publish", asked, err)
+	}
+
+	asked = nil
+	g = &Gateway{caller: callerFunc(record)}
+	_, _ = g.Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "new"}) // Only the calls matter.
+	if want := []string{"mark_publish mark://root/x.md"}; !slices.Equal(asked, want) {
+		t.Errorf("a create asked %v, want %v", asked, want)
+	}
+}
+
 func TestPublishParsesMergeCandidate(t *testing.T) {
 	// A stale edit (on_conflict="merge") comes back as a normal result with
 	// status: merge-candidate — the merged body plus the version to resolve at.
 	mergedBody := "intro\n<<<<<<< yours\nmine\n=======\ntheirs\n>>>>>>> current\ntail\n"
-	fc := &fakeCaller{text: "status: merge-candidate\nyour-version: 7\ncurrent-version: 9\npublish-at-version: 9\nhas-markers: true\n\n" + mergedBody}
+	fc := &fakeCaller{stored: storedV7, text: "status: merge-candidate\nyour-version: 7\ncurrent-version: 9\npublish-at-version: 9\nhas-markers: true\n\n" + mergedBody}
 	g := &Gateway{caller: fc}
 
 	res, err := g.Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "mine", ExpectedVersion: 7})
@@ -619,16 +799,113 @@ func TestPublishParsesMergeCandidate(t *testing.T) {
 }
 
 func TestPublishMergeCandidateNeedsValidVersion(t *testing.T) {
-	// A merge-candidate payload missing publish-at-version must NOT yield a
-	// candidate with version 0 (which would resolve at the create sentinel).
-	fc := &fakeCaller{text: "status: merge-candidate\nhas-markers: false\n\nmerged body"}
+	fc := &fakeCaller{stored: storedV7, text: "status: merge-candidate\nhas-markers: false\n\nmerged body"}
 	g := &Gateway{caller: fc}
 	res, err := g.Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "mine", ExpectedVersion: 7})
-	if err != nil {
-		t.Fatalf("Publish: %v", err)
+	if err == nil {
+		t.Errorf("unusable candidate reported as saved: %+v", res)
 	}
-	if res.Merge != nil {
-		t.Errorf("candidate without publish-at-version must be rejected, got %+v", res.Merge)
+}
+
+// refusal is a refused write as the gateway words it.
+func refusal(status, reason string) string {
+	return mcpfmt.Full(fetchtest.Refused(status, reason))
+}
+
+func TestWritesReadTheAnswerStatus(t *testing.T) {
+	refused := errors.New("any error")
+	for _, tc := range []struct {
+		answer  string
+		version int
+		want    error
+	}{
+		{"status: created v8 (was v7)\nversion: 8\nmodified: 2026-12-26T00:00:00Z\n", 8, nil},
+		{"status: created v1\nversion: 1\nhubs:\n- /index.md: bullet added\n", 1, nil},
+		{"status: ok\nversion: 4\n", 4, nil},
+		{"status: ok\n", 0, nil},
+		{refusal(protocol.StatusConflict, "the phrase may have landed here"), 0, domain.ErrConflict},
+		{refusal(protocol.StatusNotFound, "/x.md not found"), 0, domain.ErrNotFound},
+		{refusal(protocol.StatusArchived, "document is archived; unarchive first"), 0, domain.ErrArchived},
+		{refusal(protocol.StatusNotPermitted, "no grant"), 0, domain.ErrUnauthorized},
+		{refusal(protocol.StatusBadRequest, "invalid metadata"), 0, refused},
+		{refusal(protocol.StatusServerError, "content exceeds size limit"), 0, refused},
+		{refusal(protocol.StatusServerError, "write outcome unknown; it may have landed: fetch the document before retrying"), 0, domain.ErrOutcomeUnknown},
+		{"", 0, refused},
+	} {
+		g := &Gateway{caller: &fakeCaller{text: tc.answer}}
+		res, publishErr := g.Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "mine"})
+		appended, appendErr := g.Append(authedCtx(t), "root", "/x.md", "more")
+		for tool, got := range map[string]error{"publish": publishErr, "append": appendErr} {
+			if (got == nil) != (tc.want == nil) || (tc.want != refused && !errors.Is(got, tc.want)) {
+				t.Errorf("%s answered %q: error %v, want %v", tool, tc.answer, got, tc.want)
+			}
+		}
+		if res.Version != tc.version || appended != tc.version || res.Merge != nil {
+			t.Errorf("%q: publish %+v, append %d, want version %d", tc.answer, res, appended, tc.version)
+		}
+	}
+}
+
+func TestRefusedWriteKeepsTheReason(t *testing.T) {
+	g := &Gateway{caller: &fakeCaller{text: refusal(protocol.StatusBadRequest, "secret found: aws-key at line 3")}}
+	_, err := g.Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "mine"})
+	refused, ok := errors.AsType[*domain.RefusedError](err)
+	if !ok || refused.Reason != "secret found: aws-key at line 3" {
+		t.Errorf("reason lost: %v", err)
+	}
+	if !strings.Contains(err.Error(), "root/x.md") {
+		t.Errorf("error names no document: %v", err)
+	}
+}
+
+func TestFrameLineRefusalReachesTheReader(t *testing.T) {
+	g := &Gateway{caller: &fakeCaller{isToolErr: true, text: "publish failed: " + docwrite.ErrFramed.Error()}}
+	_, err := g.Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "mine"})
+	if refused, ok := errors.AsType[*domain.RefusedError](err); !ok || !strings.Contains(refused.Reason, "frame line") {
+		t.Errorf("err = %v, want the gateway's reason", err)
+	}
+}
+
+func TestRefusalReasonReachesTheLog(t *testing.T) {
+	for status, reason := range map[string]string{protocol.StatusNotPermitted: "document quota exceeded", protocol.StatusServerError: "content exceeds size limit"} {
+		g := &Gateway{caller: &fakeCaller{text: refusal(status, reason)}}
+		_, err := g.Append(authedCtx(t), "root", "/x.md", "more")
+		if err == nil || !strings.Contains(err.Error(), "root/x.md") || !strings.Contains(err.Error(), reason) {
+			t.Errorf("%s: error lacks the document or the reason: %v", status, err)
+		}
+	}
+}
+
+func TestFetchReturnsTheDocumentWithoutItsFrame(t *testing.T) {
+	inner := docframe.Frame("# Inner\n")
+	for name, tc := range map[string]struct{ sent, want string }{
+		"ends in a newline":     {docframe.Frame("# T\n\ntext\n"), "# T\n\ntext\n"},
+		"no final newline":      {docframe.Frame("# T\n\ntext"), "# T\n\ntext"},
+		"blank last line":       {docframe.Frame("text\n\n"), "text\n\n"},
+		"empty":                 {docframe.Frame(""), ""},
+		"holds a frame":         {docframe.Frame(inner + "after\n"), inner + "after\n"},
+		"hidden text revealed":  {hiddentext.Reveal(docframe.Frame("a\u202eb\n")), "a<U+202E>b\n"},
+		"older gateway":         {"# T\n\ntext\n", "# T\n\ntext\n"},
+		"starts like a frame":   {"<doc-1>\ntext\n", "<doc-1>\ntext\n"},
+		"looks like a frame":    {"<doc-1>\ntext\n</doc-1>\n", "<doc-1>\ntext\n</doc-1>\n"},
+		"crlf document":         {docframe.Frame("# T\r\n\r\ntext\r\n"), "# T\r\n\r\ntext\r\n"},
+		"open tag without pair": {"<doc-0123456789abcdef>\ntext\n", "<doc-0123456789abcdef>\ntext\n"},
+	} {
+		g := &Gateway{caller: &fakeCaller{text: "status: ok\nversion: 3\n\n" + tc.sent}}
+		raw, err := g.Fetch(authedCtx(t), "root", "/x.md")
+		if err != nil || raw.Body != tc.want {
+			t.Errorf("%s: body %q, want %q (err %v)", name, raw.Body, tc.want, err)
+		}
+	}
+}
+
+func TestMergeCandidateHasNoFrame(t *testing.T) {
+	merged := "# T\n\nboth edits\n"
+	g := &Gateway{caller: &fakeCaller{stored: storedV7, text: "status: merge-candidate\npublish-at-version: 9\nhas-markers: false\n\n" +
+		docframe.Frame(merged) + "content-warning: steering text\n"}}
+	res, err := g.Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "mine", ExpectedVersion: 7})
+	if err != nil || res.Merge == nil || res.Merge.Body != merged {
+		t.Errorf("merge = %+v, err %v, want body %q", res.Merge, err, merged)
 	}
 }
 
@@ -646,7 +923,7 @@ func TestPublishCreateUsesFailNotMerge(t *testing.T) {
 }
 
 func TestPublishMapsConflict(t *testing.T) {
-	fc := &fakeCaller{text: "expected version 5 but current is 6", isToolErr: true}
+	fc := &fakeCaller{stored: storedV7, text: "expected version 5 but current is 6", isToolErr: true}
 	g := &Gateway{caller: fc}
 	if _, err := g.Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "b", ExpectedVersion: 5}); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("err = %v, want ErrConflict", err)

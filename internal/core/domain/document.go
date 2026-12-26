@@ -37,6 +37,14 @@ var ErrConflict = errors.New("document changed since it was opened")
 // write through mark_publish; this keeps the read-only degradation honest.
 var ErrWriteUnsupported = errors.New("writing not supported for this world")
 
+// ErrOutcomeUnknown means the write may have landed.
+var ErrOutcomeUnknown = errors.New("write outcome unknown")
+
+// RefusedError is a write the world rejected, with its reason.
+type RefusedError struct{ Reason string }
+
+func (e *RefusedError) Error() string { return "write refused: " + e.Reason }
+
 // PartialLookupError carries usable cross-world matches while preventing failed
 // worlds from being mistaken for authoritative absence.
 type PartialLookupError struct {

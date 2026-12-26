@@ -177,14 +177,13 @@ func (h *BrandingHandler) SaveBranding(c *echo.Context) error {
 func readBrandingForm(c *echo.Context) (brandingForm, error) {
 	form := brandingForm{
 		name:     strings.TrimSpace(c.FormValue("name")),
-		logoSVG:  strings.TrimSpace(c.FormValue("logo_svg")),
-		css:      strings.TrimSpace(c.FormValue("css")),
+		logoSVG:  strings.TrimSpace(formText(c, "logo_svg")),
+		css:      strings.TrimSpace(formText(c, "css")),
 		clearCSS: c.FormValue("clear_css") != "",
 		tokens:   map[string]string{},
 		librarian: brandLibrarian{
-			Name: strings.TrimSpace(c.FormValue("librarian_name")),
-			// A submitted textarea's newlines are CRLF; the author typed one character.
-			Instructions: strings.TrimSpace(strings.ReplaceAll(c.FormValue("librarian_instructions"), "\r\n", "\n")),
+			Name:         strings.TrimSpace(c.FormValue("librarian_name")),
+			Instructions: strings.TrimSpace(formText(c, "librarian_instructions")),
 		},
 	}
 	if n := utf8.RuneCountInString(form.librarian.Instructions); n > domain.MaxLibrarianInstructions {
@@ -273,7 +272,12 @@ func brandingYAML(form brandingForm) string {
 // renderPartialSave re-renders the desk from persisted state after a failed
 // write, naming what saved and what did not so a partial save is never silent.
 func (h *BrandingHandler) renderPartialSave(c *echo.Context, failed brandDoc, saved []string, err error) error {
-	msg := failed.title + " was not saved: " + editErrorMessage(err)
+	logWriteError(c, err)
+	outcome := " was not saved: "
+	if errors.Is(err, domain.ErrOutcomeUnknown) {
+		outcome = " is not confirmed: "
+	}
+	msg := failed.title + outcome + editErrorMessage(err)
 	if len(saved) > 0 {
 		msg = "Saved " + strings.Join(saved, ", ") + ". " + msg + " Other fields show what is stored now."
 	}
@@ -324,7 +328,7 @@ func logoDocument(c *echo.Context) (string, error) {
 	if err != nil || body != "" {
 		return body, err
 	}
-	if svg := strings.TrimSpace(c.FormValue("logo_svg")); svg != "" {
+	if svg := strings.TrimSpace(formText(c, "logo_svg")); svg != "" {
 		body, err := imageMarkdown([]byte(svg), "image/svg+xml", brandLogoTitle, logoSummary)
 		if err != nil {
 			return "", errors.New("pasted logo must be SVG markup: " + err.Error())

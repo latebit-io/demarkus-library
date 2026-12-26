@@ -169,7 +169,7 @@ func (h *EditHandler) NewForm(c *echo.Context) error {
 func (h *EditHandler) CreateDoc(c *echo.Context) error {
 	world := c.Param("world")
 	path, ok := normalizeNewPath(c.FormValue("path"))
-	body := c.FormValue("body")
+	body := formText(c, "body")
 	meta := domain.PublishMeta{
 		Title:      strings.TrimSpace(c.FormValue("title")),
 		Tags:       assembleTags(c.FormValue("tags"), c.FormValue("status")),
@@ -202,9 +202,14 @@ func (h *EditHandler) CreateDoc(c *echo.Context) error {
 	if _, _, err := h.editor.Publish(c.Request().Context(), create); err != nil {
 		vm.Path = path
 		vm.Error = createErrorMessage(err)
-		return h.renderEdit(c, editErrorStatus(err), &vm)
+		return h.renderWriteError(c, err, &vm)
 	}
 	return c.Redirect(http.StatusSeeOther, afterWriteURL(c, world, path))
+}
+
+// formText is a textarea's value with LF newlines.
+func formText(c *echo.Context, name string) string {
+	return strings.ReplaceAll(c.FormValue(name), "\r\n", "\n")
 }
 
 // newPathPrefill turns a directory hint into a path prefill: a directory keeps
@@ -283,7 +288,7 @@ func (h *EditHandler) AppendForm(c *echo.Context) error {
 func (h *EditHandler) AppendDoc(c *echo.Context) error {
 	world := c.Param("world")
 	p := "/" + c.Param("*")
-	body := c.FormValue("body")
+	body := formText(c, "body")
 
 	if strings.TrimSpace(body) == "" {
 		vm := editVM{
@@ -302,7 +307,7 @@ func (h *EditHandler) AppendDoc(c *echo.Context) error {
 			Error: editErrorMessage(err),
 		}
 		vm.Trail, vm.TrailPane = trailParams(c.FormValue("trail"), c.FormValue("tpane"))
-		return h.renderEdit(c, editErrorStatus(err), &vm)
+		return h.renderWriteError(c, err, &vm)
 	}
 	return c.Redirect(http.StatusSeeOther, afterWriteURL(c, world, p))
 }
@@ -310,7 +315,7 @@ func (h *EditHandler) AppendDoc(c *echo.Context) error {
 // EditPreview renders the edit buffer to sanitized HTML for the live preview —
 // the same renderer the reader uses. POST /w/:world/preview (htmx fragment).
 func (h *EditHandler) EditPreview(c *echo.Context) error {
-	rendered, err := h.editor.Preview(c.FormValue("body"))
+	rendered, err := h.editor.Preview(formText(c, "body"))
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "preview failed")
 	}
@@ -340,7 +345,7 @@ func (h *EditHandler) SaveEdit(c *echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid version")
 	}
-	body := c.FormValue("body")
+	body := formText(c, "body")
 	meta := domain.PublishMeta{
 		Title:      strings.TrimSpace(c.FormValue("title")),
 		Tags:       assembleTags(c.FormValue("tags"), c.FormValue("status")),
@@ -385,7 +390,7 @@ func (h *EditHandler) SaveEdit(c *echo.Context) error {
 		return h.renderEdit(c, http.StatusConflict, &vm)
 	}
 	vm.Error = editErrorMessage(err)
-	return h.renderEdit(c, editErrorStatus(err), &vm)
+	return h.renderWriteError(c, err, &vm)
 }
 
 // assembleTags merges the comma-separated tags input with the status picker into
@@ -418,9 +423,14 @@ func mergeNotice(hasMarkers bool) string {
 
 // editErrorMessage turns a write error into a reader-facing banner.
 func editErrorMessage(err error) string {
+	if refused, ok := errors.AsType[*domain.RefusedError](err); ok {
+		return "The world refused this: " + strings.TrimSuffix(refused.Reason, ".") + "."
+	}
 	switch {
+	case errors.Is(err, domain.ErrOutcomeUnknown):
+		return "No confirmation came back, so this may already be saved. Open the document to check before saving again."
 	case errors.Is(err, domain.ErrConflict):
-		return "This document changed since you opened it. Open it again to get the latest, then reapply your edits — your text below is preserved."
+		return "This document changed since you opened it. Open it again to get the latest, then reapply your edits."
 	case errors.Is(err, domain.ErrWriteUnsupported):
 		return "This world is read-only here — editing is available through the broker, not direct connections."
 	case errors.Is(err, domain.ErrUnauthorized):
@@ -428,12 +438,15 @@ func editErrorMessage(err error) string {
 	case errors.Is(err, domain.ErrNotFound):
 		return "This document no longer exists."
 	default:
-		return "Save failed. Your text below is preserved — try again."
+		return "Save failed — try again."
 	}
 }
 
 // editErrorStatus maps the write error to the re-rendered form's HTTP status.
 func editErrorStatus(err error) int {
+	if _, refused := errors.AsType[*domain.RefusedError](err); refused {
+		return http.StatusUnprocessableEntity
+	}
 	switch {
 	case errors.Is(err, domain.ErrConflict):
 		return http.StatusConflict
@@ -447,6 +460,20 @@ func editErrorStatus(err error) int {
 		// re-rendering the form so the reader's text is preserved.
 		return http.StatusBadGateway
 	}
+}
+
+// renderWriteError logs the write error and re-renders the form.
+func (h *EditHandler) renderWriteError(c *echo.Context, err error, vm *editVM) error {
+	logWriteError(c, err)
+	vm.Error += " Your text below is preserved."
+	return h.renderEdit(c, editErrorStatus(err), vm)
+}
+
+func logWriteError(c *echo.Context, err error) {
+	if errors.Is(err, domain.ErrConflict) {
+		return
+	}
+	c.Logger().Error("write failed", "path", c.Request().URL.Path, "err", err)
 }
 
 // renderEdit is the single seam every edit-form render goes through: it stamps

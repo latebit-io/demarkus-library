@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -241,6 +242,43 @@ func TestCreateDocPathExistsConflict(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "already exists") {
 		t.Errorf("create conflict must say the path is taken, got: %s", rec.Body.String())
+	}
+}
+
+func TestWriteErrorsTellTheReaderWhy(t *testing.T) {
+	refused := &domain.RefusedError{Reason: "secret found: aws-key at line 3"}
+	for _, tc := range []struct {
+		target string
+		err    error
+		status int
+		says   string
+	}{
+		{"/w/root/new", refused, http.StatusUnprocessableEntity, "refused this: secret found: aws-key at line 3."},
+		{"/w/root/append/x.md", refused, http.StatusUnprocessableEntity, "refused this: secret found: aws-key at line 3."},
+		{"/w/root/edit/x.md", domain.ErrOutcomeUnknown, http.StatusBadGateway, "may already be saved"},
+		{"/w/root/append/x.md", domain.ErrOutcomeUnknown, http.StatusBadGateway, "may already be saved"},
+	} {
+		svc := &fakeReading{publishErr: fmt.Errorf("broker: write: %w", tc.err)}
+		form := url.Values{"path": {"/x.md"}, "version": {"2"}, "body": {"# keep me"}}
+		rec := postForm(authedApp(t, svc), tc.target, form)
+		page := html.UnescapeString(rec.Body.String())
+		if rec.Code != tc.status || !strings.Contains(page, tc.says) || !strings.Contains(page, "# keep me") {
+			t.Errorf("%s with %v: status %d, want %d saying %q with the text kept", tc.target, tc.err, rec.Code, tc.status, tc.says)
+		}
+		if strings.Contains(page, "try again") {
+			t.Errorf("%s with %v invites a blind retry", tc.target, tc.err)
+		}
+	}
+}
+
+func TestSavedTextKeepsTheNewlinesTyped(t *testing.T) {
+	for _, target := range []string{"/w/root/new", "/w/root/edit/x.md", "/w/root/append/x.md"} {
+		svc := &fakeReading{doc: domain.Document{Path: "/x.md"}}
+		form := url.Values{"path": {"/x.md"}, "version": {"2"}, "body": {"# T\r\n\r\ntext\r\n"}}
+		rec := postForm(authedApp(t, svc), target, form)
+		if rec.Code != http.StatusSeeOther || svc.gotBody != "# T\n\ntext\n" {
+			t.Errorf("%s: status %d stored %q", target, rec.Code, svc.gotBody)
+		}
 	}
 }
 

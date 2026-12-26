@@ -16,14 +16,17 @@
 // sloppiness that turns into a bug when writes arrive). Token refresh
 // rotates the bearer and so naturally retires entries; idle entries evict
 // lazily; a failed call rebuilds the session once, transparently covering
-// broker restarts.
+// broker restarts. A write is resent only when it never ran.
 package broker
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,8 +39,12 @@ import (
 	"github.com/latebit-io/demarkus-library/internal/adapter/bearer"
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
 	"github.com/latebit-io/demarkus-library/internal/core/port"
+	"github.com/latebit-io/demarkus/client/docwrite"
 	"github.com/latebit-io/demarkus/client/mcpwatch"
 	"github.com/latebit-io/demarkus/protocol"
+	"github.com/latebit-io/demarkus/protocol/contentcheck"
+	"github.com/latebit-io/demarkus/protocol/docframe"
+	"github.com/latebit-io/demarkus/protocol/toolvocab"
 )
 
 // toolCaller is the slice of MCP the gateway needs: call one tool with one
@@ -130,21 +137,15 @@ func (g *Gateway) Worlds(ctx context.Context) ([]domain.WorldInfo, error) {
 	if token == "" {
 		return nil, domain.ErrUnauthorized
 	}
-	worlds, err := g.listWorlds(ctx, token)
+	worlds, err := g.listWorlds(ctx)
 	g.noteWorlds(token, worlds, err)
 	return worlds, err
 }
 
-func (g *Gateway) listWorlds(ctx context.Context, token string) ([]domain.WorldInfo, error) {
-	text, isToolError, err := g.caller.callTool(ctx, token, "mark_worlds", nil)
+func (g *Gateway) listWorlds(ctx context.Context) ([]domain.WorldInfo, error) {
+	text, err := g.call(ctx, "mark_worlds", nil, mapToolError)
 	if err != nil {
-		if isUnauthorized(err) {
-			return nil, domain.ErrUnauthorized
-		}
-		return nil, fmt.Errorf("broker: mark_worlds: %w", err)
-	}
-	if isToolError {
-		return nil, mapToolError(text)
+		return nil, err
 	}
 	return parseWorldsTable(text), nil
 }
@@ -233,11 +234,7 @@ func (g *Gateway) LookupAll(ctx context.Context, q domain.LookupQuery) (domain.R
 // fence; ADR 0005 decision 11). The result carries the new version, or a merge
 // candidate when an edit raced a newer version.
 func (g *Gateway) Publish(ctx context.Context, req domain.PublishRequest) (domain.PublishResult, error) {
-	token := bearer.FromContext(ctx)
-	if token == "" {
-		return domain.PublishResult{}, domain.ErrUnauthorized
-	}
-	metadata := map[string]any{}
+	metadata := map[string]string{}
 	if req.Meta.Title != "" {
 		metadata["title"] = req.Meta.Title
 	}
@@ -246,6 +243,14 @@ func (g *Gateway) Publish(ctx context.Context, req domain.PublishRequest) (domai
 	}
 	if req.Meta.Importance != "" {
 		metadata["importance"] = req.Meta.Importance
+	}
+	if req.ExpectedVersion > 0 {
+		edited, err := g.editedVersion(ctx, &req)
+		if err != nil {
+			return domain.PublishResult{}, err
+		}
+		metadata = keepMetadata(edited.Metadata, metadata)
+		req.Body = keepNewlines(edited.Body, req.Body)
 	}
 	// on_conflict by intent: a create (version 0) wants a path-taken conflict to
 	// be a hard error ("already exists"), so "fail"; an edit (non-zero version)
@@ -265,64 +270,67 @@ func (g *Gateway) Publish(ctx context.Context, req domain.PublishRequest) (domai
 		args["metadata"] = metadata
 	}
 
-	text, isToolError, err := g.caller.callTool(ctx, token, "mark_publish", args)
+	text, err := g.call(ctx, "mark_publish", args, mapWriteError)
 	if err != nil {
-		if isUnauthorized(err) {
-			return domain.PublishResult{}, domain.ErrUnauthorized
-		}
-		return domain.PublishResult{}, fmt.Errorf("broker: mark_publish: %w", err)
+		return domain.PublishResult{}, err
 	}
-	if isToolError {
-		return domain.PublishResult{}, mapWriteError(text)
+	answer := parseToolAnswer(text)
+	if answer.Status == docwrite.StatusCandidate {
+		candidate, err := mergeCandidate(answer)
+		return domain.PublishResult{Merge: candidate}, err
 	}
-	// A merge (on_conflict="merge" against a stale version) comes back as a
-	// normal result with "status: merge-candidate", not a tool error; a clean
-	// write is "status: ok".
-	if cand, ok := parseMergeCandidate(text); ok {
-		return domain.PublishResult{Merge: cand}, nil
+	version, err := landedVersion(answer)
+	if err != nil {
+		return domain.PublishResult{}, fmt.Errorf("broker: publish %s%s: %w", req.World, req.Path, err)
 	}
-	return domain.PublishResult{Version: parsePublishedVersion(text)}, nil
+	return domain.PublishResult{Version: version}, nil
 }
 
-// parseMergeCandidate decodes the broker's merge-candidate payload (the
-// formatMergeOutcome OutcomeCandidate shape): a "status: merge-candidate" head
-// with publish-at-version / has-markers lines, a blank line, then the merged
-// body. ok is false for any other result (a clean "status: ok" publish).
-func parseMergeCandidate(text string) (*domain.MergeCandidate, bool) {
-	head, body, found := strings.Cut(text, "\n\n")
-	if !found {
-		return nil, false
+// editedVersion reads the version an edit replaces, empty when missing.
+func (g *Gateway) editedVersion(ctx context.Context, req *domain.PublishRequest) (domain.RawDocument, error) {
+	path := protocol.VersionPath(req.Path, req.ExpectedVersion)
+	edited, err := g.Fetch(ctx, req.World, path)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.RawDocument{}, nil // The publish answers for a missing version.
 	}
-	cand := &domain.MergeCandidate{Body: body}
-	status := ""
-	haveVersion := false
-	for line := range strings.SplitSeq(head, "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), ": ")
-		if !ok {
-			continue
-		}
-		switch key {
-		case "status":
-			status = strings.TrimSpace(value)
-		case "publish-at-version":
-			v, err := strconv.Atoi(strings.TrimSpace(value))
-			if err != nil {
-				return nil, false
-			}
-			cand.PublishAtVersion = v
-			haveVersion = true
-		case "has-markers":
-			cand.HasMarkers = strings.TrimSpace(value) == "true"
-		}
+	if err != nil {
+		return domain.RawDocument{}, fmt.Errorf("broker: edited version %s%s: %w", req.World, path, err)
 	}
-	// Reject a candidate without a resolvable version: resolving at 0 would hit
-	// the create sentinel, not the conflicting version. A response missing
-	// status:merge-candidate or publish-at-version is not a usable candidate —
-	// fall through to the clean-publish parse.
-	if status != "merge-candidate" || !haveVersion {
-		return nil, false
+	return edited, nil
+}
+
+// keepNewlines gives body the line ending most of stored uses.
+func keepNewlines(stored, body string) string {
+	if 2*strings.Count(stored, "\r\n") <= strings.Count(stored, "\n") {
+		return body
 	}
-	return cand, true
+	return strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\n", "\r\n")
+}
+
+// keepMetadata adds the stored keys the form does not show.
+func keepMetadata(stored, form map[string]string) map[string]string {
+	kept := docwrite.Carried(stored)
+	for _, key := range notKept {
+		delete(kept, key)
+	}
+	maps.Copy(kept, form)
+	return kept
+}
+
+// notKept: the form's fields, mark_fetch's own lines, the check override.
+var notKept = []string{"title", "tags", "importance", "drift", contentcheck.WarningKey, contentcheck.OverrideKey}
+
+// mergeCandidate decodes a candidate; an unusable one is an error.
+func mergeCandidate(answer toolAnswer) (*domain.MergeCandidate, error) {
+	version, err := strconv.Atoi(answer.Meta["publish-at-version"])
+	if err != nil {
+		return nil, fmt.Errorf("broker: merge candidate version: %w", err)
+	}
+	return &domain.MergeCandidate{
+		Body:             answer.Body,
+		PublishAtVersion: version,
+		HasMarkers:       answer.Meta["has-markers"] == "true",
+	}, nil
 }
 
 // Append concatenates body onto the document through mark_append — the
@@ -330,22 +338,61 @@ func parseMergeCandidate(text string) (*domain.MergeCandidate, bool) {
 // broker auto-resolves the current version (additive, low-conflict); metadata
 // is preserved. Returns the new version.
 func (g *Gateway) Append(ctx context.Context, world, path, body string) (int, error) {
+	text, err := g.call(ctx, "mark_append", map[string]any{"url": markURL(world, path), "body": body}, mapWriteError)
+	if err != nil {
+		return 0, err
+	}
+	version, err := landedVersion(parseToolAnswer(text))
+	if err != nil {
+		return 0, fmt.Errorf("broker: append %s%s: %w", world, path, err)
+	}
+	return version, nil
+}
+
+// call runs one tool; toolError maps an isError text.
+func (g *Gateway) call(ctx context.Context, tool string, args map[string]any, toolError func(string) error) (string, error) {
 	token := bearer.FromContext(ctx)
 	if token == "" {
-		return 0, domain.ErrUnauthorized
+		return "", domain.ErrUnauthorized
 	}
-	args := map[string]any{"url": markURL(world, path), "body": body}
-	text, isToolError, err := g.caller.callTool(ctx, token, "mark_append", args)
+	text, isToolError, err := g.caller.callTool(ctx, token, tool, args)
 	if err != nil {
 		if isUnauthorized(err) {
-			return 0, domain.ErrUnauthorized
+			return "", domain.ErrUnauthorized
 		}
-		return 0, fmt.Errorf("broker: mark_append: %w", err)
+		return "", fmt.Errorf("broker: %s: %w", tool, err)
 	}
 	if isToolError {
-		return 0, mapWriteError(text)
+		return "", toolError(text)
 	}
-	return parsePublishedVersion(text), nil
+	return text, nil
+}
+
+// landedVersion is the version written, 0 when unnamed.
+func landedVersion(answer toolAnswer) (int, error) {
+	// A landed write reads "ok" or "created v8 (was v7)".
+	status, _, _ := strings.Cut(answer.Status, " ")
+	if !protocol.IsWriteSuccess(status) {
+		return 0, writeRefusal(status, answer.Body)
+	}
+	version, _ := docwrite.Version(answer.Meta) // Unreadable is 0; callers re-read.
+	return version, nil
+}
+
+// outcomeUnknown is the gateway's wording for an unconfirmed write.
+const outcomeUnknown = "may have landed"
+
+// writeRefusal maps a refused write, keeping the world's reason.
+func writeRefusal(status, body string) error {
+	refusal := protocol.Response{Status: status, Body: body}.Refusal()
+	switch {
+	case status == protocol.StatusBadRequest:
+		return &domain.RefusedError{Reason: strings.TrimPrefix(refusal, status+": ")}
+	case status == protocol.StatusServerError && strings.Contains(body, outcomeUnknown):
+		return domain.ErrOutcomeUnknown
+	default:
+		return fmt.Errorf("%w: %s", statusError(status), refusal)
+	}
 }
 
 // mapWriteError maps mark_publish error payloads to domain errors. A version
@@ -354,28 +401,17 @@ func (g *Gateway) Append(ctx context.Context, world, path, body string) (int, er
 func mapWriteError(text string) error {
 	low := strings.ToLower(text)
 	switch {
+	case strings.Contains(low, outcomeUnknown):
+		return domain.ErrOutcomeUnknown
+	case strings.Contains(low, "frame line"):
+		return &domain.RefusedError{Reason: text}
 	case strings.Contains(low, "conflict") || strings.Contains(low, "expected version") || strings.Contains(low, "version mismatch"):
 		return domain.ErrConflict
-	case strings.Contains(low, "not authorized") || strings.Contains(low, "not permitted"):
+	case strings.Contains(low, "not authorized") || strings.Contains(low, "not permitted") || strings.Contains(low, "access denied"):
 		return domain.ErrUnauthorized
 	default:
 		return errors.New("broker write error: " + text)
 	}
-}
-
-// parsePublishedVersion best-effort reads the new version from the publish
-// result ("version: N" line). The desk re-reads the document live after a
-// publish, so a missed parse (0) is harmless — the re-read carries the truth.
-func parsePublishedVersion(text string) int {
-	for line := range strings.SplitSeq(text, "\n") {
-		line = strings.TrimSpace(line)
-		if rest, ok := strings.CutPrefix(line, "version:"); ok {
-			if v, err := strconv.Atoi(strings.TrimSpace(rest)); err == nil {
-				return v
-			}
-		}
-	}
-	return 0
 }
 
 // toolRead is one mark_* read: the tool to call, the (world, path) the result
@@ -391,26 +427,9 @@ type toolRead struct {
 
 // read runs one tool call and maps the outcome into the domain.
 func (g *Gateway) read(ctx context.Context, call toolRead) (domain.RawDocument, error) {
-	token := bearer.FromContext(ctx)
-	if token == "" {
-		// No identity on the request: in broker mode every read sits
-		// behind the turnstile, so this is a login redirect, not a
-		// transport failure.
-		return domain.RawDocument{}, domain.ErrUnauthorized
-	}
-
-	text, isToolError, err := g.caller.callTool(ctx, token, call.Tool, call.Args)
+	text, err := g.call(ctx, call.Tool, call.Args, mapToolError)
 	if err != nil {
-		if isUnauthorized(err) {
-			// The broker's gatewayAuth refused the bearer (expired or
-			// revoked between refresh and use); the domain's auth error
-			// makes the web layer re-run login.
-			return domain.RawDocument{}, domain.ErrUnauthorized
-		}
-		return domain.RawDocument{}, fmt.Errorf("broker: %s: %w", call.Tool, err)
-	}
-	if isToolError {
-		return domain.RawDocument{}, mapToolError(text)
+		return domain.RawDocument{}, err
 	}
 	return parseToolResult(call.World, call.Path, text, call.AdditionalStatuses...)
 }
@@ -436,51 +455,79 @@ func mapToolError(text string) error {
 	return errors.New("broker tool error: " + text)
 }
 
-// parseToolResult decodes the broker's text tool payload (formatToolResult):
-// a "status: <s>" first line, "key: value" metadata lines, then a blank line
-// and the body. Status maps to domain errors exactly like the QUIC world
-// adapter — this is the one place broker payloads cross into the domain.
-func parseToolResult(world, path, text string, additionalStatuses ...string) (domain.RawDocument, error) {
-	head, body, _ := strings.Cut(text, "\n\n")
+// toolAnswer is a tool's text: status line, fields, body.
+type toolAnswer struct {
+	Status string
+	Meta   map[string]string
+	Body   string
+}
 
-	status := ""
-	meta := make(map[string]string)
+func parseToolAnswer(text string) toolAnswer {
+	head, body, _ := strings.Cut(text, "\n\n")
+	head = strings.Clone(head) // Cached metadata must not pin the body.
+	answer := toolAnswer{Meta: make(map[string]string), Body: unframe(body)}
 	for i, line := range strings.Split(head, "\n") {
 		key, value, ok := strings.Cut(line, ": ")
 		if !ok {
 			continue
 		}
 		if i == 0 && key == "status" {
-			status = value
+			answer.Status = value
 			continue
 		}
-		meta[key] = value
+		answer.Meta[key] = value
 	}
+	return answer
+}
 
-	accepted := status == protocol.StatusOK
-	for _, candidate := range additionalStatuses {
-		accepted = accepted || status == candidate
+// unframe returns the document text inside a docframe.Frame.
+func unframe(body string) string {
+	open, rest, ok := strings.Cut(body, "\n")
+	if !ok || !strings.HasPrefix(open, "<doc-") || !docframe.HasFrame(open) {
+		return body
 	}
-	switch {
-	case accepted:
-		if status != protocol.StatusOK {
-			meta["status"] = status
-		}
-	case status == protocol.StatusNotFound:
-		return domain.RawDocument{}, domain.ErrNotFound
-	case status == protocol.StatusArchived:
-		return domain.RawDocument{}, domain.ErrArchived
-	case status == protocol.StatusUnauthorized || status == protocol.StatusNotPermitted:
-		return domain.RawDocument{}, domain.ErrUnauthorized
+	closeTag := "</" + open[1:] + "\n"
+	text, _, ok := strings.CutLast(rest, closeTag)
+	if !ok {
+		return body
+	}
+	// Frame ends an unterminated text with a newline.
+	if unpadded, ok := strings.CutSuffix(text, "\n"); ok && strings.HasPrefix(docframe.Frame(unpadded), open) {
+		return unpadded
+	}
+	return text
+}
+
+// statusError maps a refusing status to its domain error.
+func statusError(status string) error {
+	switch status {
+	case protocol.StatusNotFound:
+		return domain.ErrNotFound
+	case protocol.StatusArchived:
+		return domain.ErrArchived
+	case protocol.StatusUnauthorized, protocol.StatusNotPermitted:
+		return domain.ErrUnauthorized
+	case protocol.StatusConflict:
+		return domain.ErrConflict
 	default:
-		return domain.RawDocument{}, errors.New("broker returned status: " + status)
+		return errors.New("broker returned status: " + status)
 	}
+}
 
+// parseToolResult maps a read answer into the domain.
+func parseToolResult(world, path, text string, additionalStatuses ...string) (domain.RawDocument, error) {
+	answer := parseToolAnswer(text)
+	if answer.Status != protocol.StatusOK {
+		if !slices.Contains(additionalStatuses, answer.Status) {
+			return domain.RawDocument{}, statusError(answer.Status)
+		}
+		answer.Meta["status"] = answer.Status
+	}
 	return domain.RawDocument{
 		Source:   world,
 		Path:     path,
-		Body:     body,
-		Metadata: meta,
+		Body:     answer.Body,
+		Metadata: answer.Meta,
 	}, nil
 }
 
@@ -528,9 +575,7 @@ const (
 	maxPool = 256
 )
 
-// callTool runs one tool call on the reader's pooled MCP session, building
-// the session on first use and rebuilding it once if the call fails (broker
-// restart invalidates server-side session ids; the retry is transparent).
+// callTool resends once, never a write that may have run.
 func (m *mcpCaller) callTool(ctx context.Context, token, tool string, args map[string]any) (text string, isToolError bool, err error) {
 	entry := m.entryFor(token, bearer.ExpiryFromContext(ctx), port.ReaderKey(ctx))
 	ctx, cancel := context.WithTimeout(ctx, DefaultTimeout)
@@ -564,6 +609,9 @@ func (m *mcpCaller) callTool(ctx context.Context, token, tool string, args map[s
 		}
 		m.invalidate(entry, c)
 		lastErr = fmt.Errorf("call %s: %w", tool, err)
+		if class, _ := toolvocab.ClassOf(tool); class.Write && !neverRan(err) {
+			return "", false, fmt.Errorf("%w: %w", domain.ErrOutcomeUnknown, lastErr)
+		}
 		if ctx.Err() != nil || isUnauthorized(err) {
 			// Cancelled, or the bearer itself was rejected — a rebuild
 			// would re-fail at initialize with the same answer.
@@ -571,6 +619,13 @@ func (m *mcpCaller) callTool(ctx context.Context, token, tool string, args map[s
 		}
 	}
 	return "", false, lastErr
+}
+
+// neverRan reports a call that failed before reaching its tool.
+func neverRan(err error) bool {
+	dial, ok := errors.AsType[*net.OpError](err)
+	return isUnauthorized(err) || ok && dial.Op == "dial" || errors.Is(err, transport.ErrSessionTerminated) ||
+		strings.Contains(err.Error(), "request failed with status 4") // mcp-go's wording for HTTP 4xx
 }
 
 // entryFor returns the bearer's pool slot, stamped with what the caller
