@@ -21,6 +21,8 @@ func TestMapWriteError(t *testing.T) {
 		{"write CONFLICT detected", domain.ErrConflict},
 		{"identity not authorized for world", domain.ErrUnauthorized},
 		{"not permitted to write /hr/secret.md", domain.ErrUnauthorized},
+		{`write access denied for world "root"`, domain.ErrUnauthorized},
+		{"publish failed: timeout; it may have landed: fetch the document before retrying", domain.ErrOutcomeUnknown},
 		{"world server unreachable", nil}, // generic — no sentinel
 	}
 	for _, tc := range cases {

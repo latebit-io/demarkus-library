@@ -160,6 +160,16 @@ func TestBrandingDeskRejectsBadLogo(t *testing.T) {
 	}
 }
 
+func TestBrandingDeskUnknownOutcomeIsNotCalledUnsaved(t *testing.T) {
+	svc := &fakeReading{raws: map[string]domain.RawDocument{}, editErr: domain.ErrNotFound,
+		publishErrFor: map[string]error{WorldBrandCSS: domain.ErrOutcomeUnknown}}
+	app, _ := deskApp(t, svc)
+	rec := postForm(app, "/w/soul.demarkus.io/branding", url.Values{"name": {"Soul"}, "css": {":root{}"}})
+	if body := rec.Body.String(); !strings.Contains(body, "Stylesheet is not confirmed") || strings.Contains(body, "was not saved") {
+		t.Error("unknown outcome reported as a failed save")
+	}
+}
+
 func TestBrandingDeskPartialSaveIsReported(t *testing.T) {
 	svc := &fakeReading{raws: map[string]domain.RawDocument{}, editErr: domain.ErrNotFound,
 		publishErrFor: map[string]error{WorldBrandCSS: domain.ErrWriteUnsupported}}
