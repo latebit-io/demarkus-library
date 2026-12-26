@@ -73,6 +73,15 @@ type MergeCandidate struct {
 	Body             string
 	PublishAtVersion int
 	HasMarkers       bool
+	Fields           MetaFields
+}
+
+// MetaFields are the metadata controls of the edit form.
+type MetaFields struct {
+	Title      string
+	Tags       []string // ordinary tags, status: axis removed
+	Importance string
+	Status     string
 }
 
 // PublishResult is a write's outcome: a committed Version, or a Merge candidate
@@ -86,8 +95,8 @@ type PublishResult struct {
 // PublishMeta is the out-of-band metadata a write carries (ADR 0005 decision
 // 11; the demarkus metadata channel). It maps to mark_publish's metadata object
 // — never a body frontmatter fence. Status rides Tags as the status: axis, so
-// it is not a separate field here. Importance is the raw 0–1 string (empty ⇒
-// omitted) so the editor round-trips exactly what the catalog holds.
+// it is not a separate field here. Importance is the raw 0–1 string so the
+// editor round-trips what the catalog holds; an empty field clears it.
 type PublishMeta struct {
 	Title      string
 	Tags       []string
@@ -121,13 +130,10 @@ type LookupQuery struct {
 // pre-fill the edit form. Version guards the write (expected_version); Status is
 // split out of Tags for the form's status picker.
 type EditDraft struct {
-	Path       string
-	Body       string
-	Title      string
-	Tags       []string // ordinary tags, status: axis removed
-	Importance string
-	Status     string
-	Version    int
+	Path string
+	Body string
+	MetaFields
+	Version int
 }
 
 // RawDocument is a document as fetched from a world, before rendering.

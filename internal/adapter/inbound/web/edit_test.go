@@ -120,8 +120,9 @@ func TestSaveEditMergeCandidateReRenders(t *testing.T) {
 		Body:             "intro\n<<<<<<< yours\nmine\n=======\ntheirs\n>>>>>>> current\n",
 		PublishAtVersion: 9,
 		HasMarkers:       true,
+		Fields:           domain.MetaFields{Title: "Their title", Tags: []string{"a", "c"}, Importance: "0.8", Status: "wip"},
 	}}
-	form := url.Values{"version": {"7"}, "body": {"mine"}}
+	form := url.Values{"version": {"7"}, "body": {"mine"}, "title": {"Old title"}, "tags": {"a"}}
 	rec := postForm(authedApp(t, svc), "/w/root/edit/x.md", form)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409", rec.Code)
@@ -131,6 +132,7 @@ func TestSaveEditMergeCandidateReRenders(t *testing.T) {
 		"some lines conflict",      // the merge notice (HasMarkers branch)
 		`name="version" value="9"`, // re-publish at the broker's resolve version
 		"theirs",                   // the merged body, dropped into the textarea
+		`value="Their title"`, `value="a, c"`, `value="0.8"`, `value="wip" selected`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("merge re-render missing %q", want)

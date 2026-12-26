@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -57,6 +58,9 @@ func (s *ReadingService) Publish(ctx context.Context, req domain.PublishRequest)
 		return domain.Document{}, nil, err
 	}
 	if res.Merge != nil {
+		if res.Merge.Fields, err = s.mergedFields(ctx, &req, res.Merge.PublishAtVersion); err != nil {
+			return domain.Document{}, nil, err
+		}
 		return domain.Document{}, res.Merge, nil
 	}
 	s.invalidateTopology(domain.Change{World: req.World, Path: req.Path})
@@ -92,6 +96,48 @@ func (s *ReadingService) Append(ctx context.Context, world, path, body string) (
 	}
 	s.invalidateTopology(domain.Change{World: world, Path: path})
 	return s.Read(ctx, world, path)
+}
+
+// mergedFields keeps another editor's field changes unless req changed the
+// same field: saving the candidate would otherwise undo them unseen.
+func (s *ReadingService) mergedFields(ctx context.Context, req *domain.PublishRequest, newerVersion int) (domain.MetaFields, error) {
+	opened, err := s.EditDraft(ctx, req.World, req.Path+"/v"+strconv.Itoa(req.ExpectedVersion))
+	if err != nil {
+		return domain.MetaFields{}, fmt.Errorf("merge fields: %w", err)
+	}
+	newer, err := s.EditDraft(ctx, req.World, req.Path+"/v"+strconv.Itoa(newerVersion))
+	if err != nil {
+		return domain.MetaFields{}, fmt.Errorf("merge fields: %w", err)
+	}
+	tags, status := splitStatusAxis(req.Meta.Tags)
+	return domain.MetaFields{
+		Title:      mergedField(opened.Title, req.Meta.Title, newer.Title),
+		Tags:       mergedTags(opened.Tags, tags, newer.Tags),
+		Importance: mergedField(opened.Importance, req.Meta.Importance, newer.Importance),
+		Status:     mergedField(opened.Status, status, newer.Status),
+	}, nil
+}
+
+func mergedField(opened, mine, newer string) string {
+	if strings.TrimSpace(mine) == strings.TrimSpace(opened) {
+		return newer
+	}
+	return mine
+}
+
+func mergedTags(opened, mine, newer []string) []string {
+	var tags []string
+	for _, tag := range newer {
+		if slices.Contains(mine, tag) || !slices.Contains(opened, tag) {
+			tags = append(tags, tag)
+		}
+	}
+	for _, tag := range mine {
+		if !slices.Contains(opened, tag) && !slices.Contains(tags, tag) {
+			tags = append(tags, tag)
+		}
+	}
+	return tags
 }
 
 // splitStatusAxis separates the status: axis tag (the trust-signal badge) from

@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -88,13 +90,73 @@ func TestPublishPropagatesConflict(t *testing.T) {
 	}
 }
 
+// editionGateway answers a fetch with the metadata of that path.
+type editionGateway struct {
+	fakeGateway
+	editions map[string]map[string]string
+}
+
+func (g editionGateway) Fetch(_ context.Context, _, path string) (domain.RawDocument, error) {
+	meta, ok := g.editions[path]
+	if !ok {
+		return domain.RawDocument{}, domain.ErrNotFound
+	}
+	return domain.RawDocument{Path: path, Metadata: meta}, nil
+}
+
+func TestMergeCandidateCarriesBothEditorsFields(t *testing.T) {
+	opened := map[string]string{"version": "7", "title": "Old", "tags": "a,b,status:draft"}
+	newer := map[string]string{"version": "9", "title": "Theirs", "tags": "a,c,status:wip", "importance": "0.8"}
+	for name, tc := range map[string]struct {
+		mine domain.PublishMeta
+		want domain.MetaFields
+	}{
+		"untouched": {
+			domain.PublishMeta{Title: "Old", Tags: []string{"a", "b", "status:draft"}},
+			domain.MetaFields{Title: "Theirs", Tags: []string{"a", "c"}, Importance: "0.8", Status: "wip"},
+		},
+		"changed": {
+			domain.PublishMeta{Title: "Mine", Tags: []string{"b", "d", "status:accepted"}, Importance: "0.2"},
+			domain.MetaFields{Title: "Mine", Tags: []string{"c", "d"}, Importance: "0.2", Status: "accepted"},
+		},
+		"cleared": {
+			domain.PublishMeta{},
+			domain.MetaFields{Tags: []string{"c"}, Importance: "0.8"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gw := editionGateway{
+				publishMerge: &domain.MergeCandidate{Body: "merged", PublishAtVersion: 9},
+				editions:     map[string]map[string]string{"/x.md/v7": opened, "/x.md/v9": newer},
+			}
+			_, merge, err := NewReadingService(gw, fakeRenderer{}, nil).
+				Publish(t.Context(), domain.PublishRequest{World: "root", Path: "/x.md", Body: "mine", Meta: tc.mine, ExpectedVersion: 7})
+			if err != nil {
+				t.Fatalf("Publish: %v", err)
+			}
+			if !reflect.DeepEqual(merge.Fields, tc.want) {
+				t.Errorf("fields = %+v, want %+v", merge.Fields, tc.want)
+			}
+		})
+	}
+}
+
+func TestMergeCandidateNeedsBothEditions(t *testing.T) {
+	gw := editionGateway{
+		publishMerge: &domain.MergeCandidate{Body: "merged", PublishAtVersion: 9},
+		editions:     map[string]map[string]string{"/x.md/v7": {"version": "7"}},
+	}
+	_, merge, err := NewReadingService(gw, fakeRenderer{}, nil).
+		Publish(t.Context(), domain.PublishRequest{World: "root", Path: "/x.md", Body: "mine", ExpectedVersion: 7})
+	if !errors.Is(err, domain.ErrNotFound) || merge != nil {
+		t.Errorf("merge = %+v, err = %v, want the unread edition reported", merge, err)
+	}
+}
+
 func TestPublishReturnsMergeCandidate(t *testing.T) {
-	// A stale edit comes back as a merge candidate, not a written Document: the
-	// service surfaces it and does NOT re-read (nothing was committed).
-	called := ""
-	gw := fakeGateway{
-		called:       &called,
+	gw := editionGateway{
 		publishMerge: &domain.MergeCandidate{Body: "merged", PublishAtVersion: 9, HasMarkers: true},
+		editions:     map[string]map[string]string{"/x.md/v7": {"version": "7"}, "/x.md/v9": {"version": "9"}},
 	}
 	doc, merge, err := NewReadingService(gw, fakeRenderer{}, nil).
 		Publish(t.Context(), domain.PublishRequest{World: "root", Path: "/x.md", Body: "mine", ExpectedVersion: 7})
@@ -106,9 +168,6 @@ func TestPublishReturnsMergeCandidate(t *testing.T) {
 	}
 	if doc.Path != "" || doc.HTML != "" {
 		t.Errorf("a candidate must carry no Document, got %+v", doc)
-	}
-	if called != "Publish" {
-		t.Errorf("last gateway call = %q, want Publish (no re-read on a candidate)", called)
 	}
 }
 

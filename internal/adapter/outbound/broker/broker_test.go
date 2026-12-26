@@ -737,11 +737,13 @@ func TestEditKeepsTheMetadataItDoesNotShow(t *testing.T) {
 
 func TestEditSendsNoBlankForAFieldWithoutAValue(t *testing.T) {
 	for name, version := range map[string]int{"edit": 7, "create": 0} {
-		fc := &fakeCaller{text: "status: ok\nversion: 8\n", stored: "status: ok\nversion: 7\nimportance: \ntags: old\n\nold body\n"}
-		_, err := (&Gateway{caller: fc}).Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "new", ExpectedVersion: version, Meta: domain.PublishMeta{Tags: []string{"old"}}})
-		if got, _ := fc.gotArgs["metadata"].(map[string]string); err != nil || !maps.Equal(got, map[string]string{"tags": "old"}) {
-			t.Errorf("%s: metadata = %v (err %v), want the tags only", name, got, err)
-		}
+		t.Run(name, func(t *testing.T) {
+			fc := &fakeCaller{text: "status: ok\nversion: 8\n", stored: "status: ok\nversion: 7\nimportance: \ntags: old\n\nold body\n"}
+			_, err := (&Gateway{caller: fc}).Publish(authedCtx(t), domain.PublishRequest{World: "root", Path: "/x.md", Body: "new", ExpectedVersion: version, Meta: domain.PublishMeta{Tags: []string{"old"}}})
+			if got, _ := fc.gotArgs["metadata"].(map[string]string); err != nil || !maps.Equal(got, map[string]string{"tags": "old"}) {
+				t.Errorf("metadata = %v (err %v), want the tags only", got, err)
+			}
+		})
 	}
 }
 
