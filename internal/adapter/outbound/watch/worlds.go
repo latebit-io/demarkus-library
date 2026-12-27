@@ -25,13 +25,25 @@ type Worlds struct {
 	retryMin time.Duration
 	retryMax time.Duration
 	roomPoll time.Duration
+
+	mu    sync.Mutex
+	feeds map[string]port.ChangeFeed // the running feeds, for Follows
 }
 
 var _ port.ChangeFeed = (*Worlds)(nil)
 
 // NewWorlds follows every world list names, each through the feed feed builds.
 func NewWorlds(list func(ctx context.Context) ([]string, error), feed func(world string) port.ChangeFeed, logger *slog.Logger) *Worlds {
-	return &Worlds{list: list, feed: feed, logger: logger, relist: relistEvery, retryMin: retryMin, retryMax: retryMax, roomPoll: roomPoll}
+	return &Worlds{list: list, feed: feed, logger: logger, relist: relistEvery, retryMin: retryMin, retryMax: retryMax, roomPoll: roomPoll,
+		feeds: map[string]port.ChangeFeed{}}
+}
+
+// Follows implements port.ChangeFeed.
+func (w *Worlds) Follows(world string) bool {
+	w.mu.Lock()
+	feed := w.feeds[world]
+	w.mu.Unlock()
+	return feed != nil && feed.Follows(world)
 }
 
 // worldRun is one Changes call's state: the feeds running, per world, and
@@ -92,15 +104,23 @@ func (w *Worlds) reconcile(ctx context.Context, names []string, r *worldRun) {
 		}
 		feedCtx, stop := context.WithCancel(ctx)
 		r.running[name] = stop
-		changes := w.feed(name).Changes(feedCtx)
+		feed := w.feed(name)
+		w.mu.Lock()
+		w.feeds[name] = feed
+		w.mu.Unlock()
+		changes := feed.Changes(feedCtx)
 		r.feeds.Go(func() { forward(feedCtx, changes, r.out) })
 	}
 	for name, stop := range r.running {
-		if !listed[name] {
-			w.logger.Info("watch: world gone", "world", name)
-			stop()
-			delete(r.running, name)
+		if listed[name] {
+			continue
 		}
+		w.logger.Info("watch: world gone", "world", name)
+		stop()
+		delete(r.running, name)
+		w.mu.Lock()
+		delete(w.feeds, name)
+		w.mu.Unlock()
 	}
 }
 

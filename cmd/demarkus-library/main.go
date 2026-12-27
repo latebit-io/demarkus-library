@@ -245,10 +245,11 @@ func main() {
 	if hubBranding != nil {
 		brands = brands.WithHubSource(hubBranding)
 	}
-	view.WithWorldBrands(brands)
 	if changes != nil {
+		brands = brands.WithChangeHints(changes.Follows)
 		go reading.FollowChanges(followCtx, changes, brands.ApplyChange)
 	}
+	view.WithWorldBrands(brands)
 	web.WorldThemeRoutes(app, branding, brands, themeBearer...)
 	room := web.NewRoom(reading, defaultWorld, config.DefaultDoc).WithBranding(branding).WithWorldBrands(brands).WithTextSearch(reading).WithPresence(presence)
 	if changes != nil {

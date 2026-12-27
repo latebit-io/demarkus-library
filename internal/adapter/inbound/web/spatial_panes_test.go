@@ -131,8 +131,8 @@ func TestFloorDrawStopsAtDeadline(t *testing.T) {
 		if _, ok := brands.For(t.Context(), w); !ok {
 			t.Fatalf("warming %s found no brand", w)
 		}
+		brands.ApplyChange(domain.Change{World: w, Resync: true}) // stale, so the draw reads
 	}
-	brands.ttl = 0 // every brand stale, so each draw reads
 	raws.set("dropped", brandBare)
 	for _, w := range []string{"stuck-cached", "stuck-filed", "stuck-bare"} {
 		raws.set(w, brandStuck)

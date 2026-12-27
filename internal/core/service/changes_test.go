@@ -116,6 +116,8 @@ func TestApplyChangeInvalidatesTopology(t *testing.T) {
 
 type fakeFeed []domain.Change
 
+func (f fakeFeed) Follows(string) bool { return true }
+
 func (f fakeFeed) Changes(context.Context) <-chan domain.Change {
 	out := make(chan domain.Change, len(f))
 	for _, change := range f {

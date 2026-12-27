@@ -239,6 +239,9 @@ type CacheKey struct {
 // (demarkus WATCH). The channel closes when ctx ends.
 type ChangeFeed interface {
 	Changes(ctx context.Context) <-chan domain.Change
+	// Follows reports whether a watch on the world is open. One riding out a
+	// lost connection counts, so a caller still bounds what it keeps.
+	Follows(world string) bool
 }
 
 // GraphExportParser is an outbound (driven) port — decode a hub's published

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
+	"github.com/latebit-io/demarkus-library/internal/core/port"
 	"gopkg.in/yaml.v3"
 )
 
@@ -22,8 +23,19 @@ const (
 	WorldBrandLogo    = WorldBrandDir + "logo.md"
 	WorldBrandFavicon = WorldBrandDir + "favicon.md"
 
-	worldBrandTTL      = time.Minute
 	worldBrandMaxBytes = 256 << 10
+)
+
+const (
+	// worldBrandTTL is how long a brand is served without word of changes.
+	worldBrandTTL = time.Minute
+	// worldBrandFollowedTTL applies while the world's changes are followed,
+	// since a hint expires its brand at once; it bounds what a missed one costs.
+	worldBrandFollowedTTL = 15 * time.Minute
+	// worldBrandSettle is how long after a change a load may still answer from
+	// before it: the broker's public branding route caches for a minute. Such
+	// a brand keeps the short TTL.
+	worldBrandSettle = 2 * worldBrandTTL
 )
 
 // rawReader is the slice of the reading port this resolver needs: branding
@@ -65,13 +77,19 @@ type worldBrand struct {
 	// librarian is honored for the hub only: the librarian serves the room.
 	librarian brandLibrarian
 
-	fetched time.Time
+	loaded  time.Time // zero ⇒ expired
+	settled bool      // loaded well after any change, so it may outlive worldBrandTTL
 }
 
 // empty reports whether the world brands its pages; a librarian block alone
 // does not, since it names no page identity.
 func (b worldBrand) empty() bool {
 	return b.name == "" && b.sheet == nil && b.logo == nil && b.favicon == nil
+}
+
+// unbranded reports whether the world's documents declare nothing at all.
+func (b worldBrand) unbranded() bool {
+	return b.empty() && b.librarian == (brandLibrarian{})
 }
 
 // brandDesk is what the branding desk pre-fills from a world's documents.
@@ -93,17 +111,41 @@ type WorldBrands struct {
 	// hubSource reads the hub without a bearer (the broker's public branding
 	// route); nil, or a 404 on the anchor, means an older broker: use source.
 	hubSource rawReader
-	ttl       time.Duration
+	follows   func(world string) bool // nil ⇒ no world's changes are followed
 	now       func() time.Time
 
 	mu      sync.Mutex
 	byWorld map[string]worldBrand
-	gen     uint64 // invalidations, so a load across one stores its result expired
+	loads   map[brandKey]*brandLoad // in flight
+	changes map[string]brandChange  // by domain.WorldKey, as hints and requests spell worlds apart
+	swept   time.Time               // last sweep
+}
+
+// brandChange counts a world's invalidations, so a load across one stores its
+// result expired, and dates the last one; see worldBrandSettle.
+type brandChange struct {
+	gen uint64
+	at  time.Time
+}
+
+// brandKey is what requests must agree on to share a load: the reader, since
+// one may be refused what another may read, and the world's invalidations so
+// far, so a request after a change never joins a load from before it.
+type brandKey struct {
+	world, reader string
+	gen           uint64
+}
+
+// brandLoad is one load, shared by the requests that wait on done.
+type brandLoad struct {
+	done      chan struct{}
+	brand     worldBrand
+	abandoned bool // the loading request ended first, so the result says nothing
 }
 
 // NewWorldBrands builds the resolver over a source of raw documents.
 func NewWorldBrands(source rawReader) *WorldBrands {
-	return &WorldBrands{source: source, ttl: worldBrandTTL, now: time.Now, byWorld: map[string]worldBrand{}}
+	return &WorldBrands{source: source, now: time.Now, byWorld: map[string]worldBrand{}, loads: map[brandKey]*brandLoad{}, changes: map[string]brandChange{}}
 }
 
 // WithHub names the world whose branding documents apply to the whole room:
@@ -117,6 +159,13 @@ func (w *WorldBrands) WithHub(hub string) *WorldBrands {
 // so a cold pod and the sign-in page resolve the room before anyone signs in.
 func (w *WorldBrands) WithHubSource(source rawReader) *WorldBrands {
 	w.hubSource = source
+	return w
+}
+
+// WithChangeHints says ApplyChange hears of changes in the worlds follows
+// reports, so their brands can be kept for longer.
+func (w *WorldBrands) WithChangeHints(follows func(world string) bool) *WorldBrands {
+	w.follows = follows
 	return w
 }
 
@@ -219,59 +268,153 @@ func (w *WorldBrands) Desk(ctx context.Context, world string) brandDesk {
 func (w *WorldBrands) Invalidate(world string) {
 	w.mu.Lock()
 	delete(w.byWorld, world)
-	w.gen++
+	w.markChanged(domain.WorldKey(world))
 	w.mu.Unlock()
 }
 
-// ApplyChange expires every cached brand when a change touches a branding
-// document, or a resync may have: a hint spells its world as the feed does
-// (host:port), not as the room asks, and brand writes are rare. Expired, not
-// dropped, so a failed reload still falls back to the last good brand.
+// markChanged records an invalidation; w.mu is held.
+func (w *WorldBrands) markChanged(key string) {
+	w.changes[key] = brandChange{gen: w.changes[key].gen + 1, at: w.now()}
+}
+
+// ApplyChange expires the world's cached brand when a change touches a
+// branding document, or a resync may have. Expired, not dropped, so a failed
+// reload still falls back to the last good brand.
 func (w *WorldBrands) ApplyChange(change domain.Change) {
 	if !change.Resync && !strings.HasPrefix(change.Path, WorldBrandDir) {
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for world, brand := range w.byWorld {
-		brand.fetched = time.Time{}
+	key := domain.WorldKey(change.World)
+	for world := range w.byWorld {
+		if domain.WorldKey(world) != key {
+			continue
+		}
+		brand := w.byWorld[world]
+		brand.loaded = time.Time{}
 		w.byWorld[world] = brand
 	}
-	w.gen++
+	w.markChanged(key)
 }
 
+// get returns the world's brand, loading it when it expired. A page asks for
+// its brand, sheet, logo and favicon at once, so one reader's requests share a
+// load. The loading request waits it out, a waiting one no longer than its ctx.
 func (w *WorldBrands) get(ctx context.Context, world string) worldBrand {
 	if w == nil || world == "" {
 		return worldBrand{}
 	}
-	w.mu.Lock()
-	cached, ok := w.byWorld[world]
-	gen := w.gen
-	w.mu.Unlock()
-	if ok && w.now().Sub(cached.fetched) < w.ttl {
-		return cached
+	ttl := w.ttl(world)
+	for {
+		w.mu.Lock()
+		cached := w.byWorld[world]
+		if w.fresh(cached, ttl) {
+			w.mu.Unlock()
+			return cached
+		}
+		key := brandKey{world: world, reader: port.ReaderKey(ctx), gen: w.changes[domain.WorldKey(world)].gen}
+		load, waiting := w.loads[key]
+		if !waiting {
+			load = &brandLoad{done: make(chan struct{})}
+			w.loads[key] = load
+		}
+		w.mu.Unlock()
+		if !waiting {
+			return w.lead(ctx, key, load)
+		}
+		select {
+		case <-load.done:
+			if !load.abandoned {
+				return load.brand
+			}
+		case <-ctx.Done():
+			return cached
+		}
 	}
-	brand, err := w.load(ctx, world)
-	if err != nil {
-		// A failed load keeps the last good brand for another TTL, so a
+}
+
+// ttl is how long a settled brand of the world is served.
+func (w *WorldBrands) ttl(world string) time.Duration {
+	if w.follows != nil && w.follows(world) {
+		return worldBrandFollowedTTL
+	}
+	return worldBrandTTL
+}
+
+// fresh reports whether the brand can be served without a load; ttl is the
+// world's now, so a feed going down shortens what was cached while it ran.
+func (w *WorldBrands) fresh(brand worldBrand, ttl time.Duration) bool {
+	if !brand.settled {
+		ttl = worldBrandTTL
+	}
+	return !brand.loaded.IsZero() && w.now().Sub(brand.loaded) < ttl
+}
+
+// lead runs a load for its own request and those waiting on it.
+func (w *WorldBrands) lead(ctx context.Context, key brandKey, load *brandLoad) worldBrand {
+	load.abandoned = true // stands if the load panics
+	defer func() {
+		w.mu.Lock()
+		delete(w.loads, key)
+		w.mu.Unlock()
+		close(load.done)
+	}()
+	load.brand, load.abandoned = w.reload(ctx, key)
+	return load.brand
+}
+
+// reload loads and caches the world's brand; abandoned means the request
+// ended before the load did.
+func (w *WorldBrands) reload(ctx context.Context, key brandKey) (brand worldBrand, abandoned bool) {
+	brand, err := w.load(ctx, key.world)
+	abandoned = err != nil && ctx.Err() != nil
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	current, change := w.byWorld[key.world], w.changes[domain.WorldKey(key.world)]
+	switch {
+	case abandoned && errors.Is(ctx.Err(), context.Canceled):
+		// The reader left, which says nothing about the world.
+		return current, abandoned
+	case (err != nil || change.gen != key.gen) && w.fresh(current, worldBrandTTL):
+		// Loaded meanwhile, by a reader with more rights or after the change.
+		return current, abandoned
+	case err != nil:
+		// A failed load keeps the last good brand for a short TTL, so a
 		// flapping hub does not lose its identity. With nothing good cached it
 		// is no result at all: a refused or half-read brand must not pin the
 		// stock room, or a name without its sheet, for a TTL (#90).
-		if !ok || (cached.empty() && cached.librarian == brandLibrarian{}) {
-			return worldBrand{}
+		if current.unbranded() {
+			return worldBrand{}, abandoned
 		}
-		brand = cached
+		brand = current
 	}
-	brand.fetched = w.now()
-	w.mu.Lock()
+	now := w.now()
+	brand.loaded = now
+	brand.settled = err == nil && now.Sub(change.at) >= worldBrandSettle
 	// An invalidation since the load began may postdate what it read: keep
 	// the result as the fallback, but expired, so the next request reloads.
-	if w.gen != gen {
-		brand.fetched = time.Time{}
+	if change.gen != key.gen {
+		brand.loaded = time.Time{}
 	}
-	w.byWorld[world] = brand
-	w.mu.Unlock()
-	return brand
+	w.sweep(now)
+	w.byWorld[key.world] = brand
+	return brand, abandoned
+}
+
+// sweep drops expired entries of worlds without branding, which have nothing
+// to fall back on: anyone can ask for any world name. Once a minute, since it
+// walks them all under the lock every page takes.
+func (w *WorldBrands) sweep(now time.Time) {
+	if now.Sub(w.swept) < worldBrandTTL {
+		return
+	}
+	w.swept = now
+	for world := range w.byWorld {
+		if brand := w.byWorld[world]; brand.unbranded() && !w.fresh(brand, w.ttl(world)) {
+			delete(w.byWorld, world)
+		}
+	}
 }
 
 // load reads the branding documents. A missing anchor is a real absence; any
