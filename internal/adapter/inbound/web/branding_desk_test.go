@@ -182,6 +182,22 @@ func TestBrandingDeskUnknownOutcomeIsNotCalledUnsaved(t *testing.T) {
 	}
 }
 
+// Anyone signed in can post a save for any world name, so a refused one must
+// leave nothing behind, while one that may have landed expires the brand.
+func TestBrandingDeskRefusedSaveKeepsNoRecord(t *testing.T) {
+	for err, want := range map[error]int{domain.ErrUnauthorized: 0, domain.ErrOutcomeUnknown: 3} {
+		svc := &fakeReading{raws: map[string]domain.RawDocument{}, editErr: domain.ErrNotFound,
+			publishErrFor: map[string]error{WorldBrandDoc: err}}
+		app, brands := deskApp(t, svc)
+		for _, world := range []string{"a", "b", "c"} {
+			postForm(app, "/w/"+world+"/branding", url.Values{"name": {"Soul"}})
+		}
+		if got := len(brands.changes); got != want {
+			t.Errorf("%v: %d worlds recorded, want %d", err, got, want)
+		}
+	}
+}
+
 func TestBrandingDeskPartialSaveIsReported(t *testing.T) {
 	svc := &fakeReading{raws: map[string]domain.RawDocument{}, editErr: domain.ErrNotFound,
 		publishErrFor: map[string]error{WorldBrandCSS: domain.ErrWriteUnsupported}}

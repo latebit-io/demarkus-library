@@ -154,13 +154,13 @@ func (h *BrandingHandler) SaveBranding(c *echo.Context) error {
 	}
 	docs := brandingDocs(form)
 
-	// No batch write exists on the port, so documents land one at a time and
-	// the cache is dropped after each success; renderPartialSave reports what
+	// No batch write exists on the port, so documents land one at a time. Each
+	// that landed, or may have, drops the cache; renderPartialSave reports what
 	// did and did not persist.
 	var saved []string
 	for _, doc := range docs {
 		err := h.publishBrandDoc(ctx, world, doc)
-		if h.brands != nil {
+		if h.brands != nil && (err == nil || errors.Is(err, domain.ErrOutcomeUnknown)) {
 			h.brands.Invalidate(world)
 		}
 		if err != nil {
