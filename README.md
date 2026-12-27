@@ -122,7 +122,8 @@ are identical in both modes.
 - **`broker`** — reads go through the broker's MCP gateway with the reader's
   bearer; the reading room sits behind the org-login turnstile (OAuth code +
   PKCE as a registered confidential web client, tokens sealed in an HttpOnly
-  session cookie, CSRF on every state-changing request).
+  session cookie, CSRF on every state-changing request). Needs a knowledge
+  server at 0.107.0 or later.
 
 ### Front-end philosophy
 
