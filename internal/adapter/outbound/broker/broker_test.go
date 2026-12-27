@@ -213,19 +213,16 @@ func TestLookupAllBuildsArgsAndAcceptsPartial(t *testing.T) {
 	fc := &fakeCaller{text: "status: partial\nworlds: 3\nfailed: 1\n\n| Path | Importance | Title | Tags |\n|---|---|---|---|\n| mark://root/index.md | 0.90 | Root | hub |"}
 	g := &Gateway{caller: fc}
 
-	raw, err := g.LookupAll(authedCtx(t), domain.LookupQuery{Scope: "/docs/", Query: "architecture", Filter: "tag=guide", Limit: 250})
+	raw, err := g.LookupAll(authedCtx(t), domain.LookupQuery{Scope: "/my docs/", Query: "architecture", Filter: "tag=guide", Limit: 250})
 	if err != nil {
 		t.Fatalf("LookupAll: %v", err)
 	}
-	if fc.gotTool != "mark_lookup_all" {
-		t.Errorf("tool = %q, want mark_lookup_all", fc.gotTool)
+	if fc.gotTool != "mark_lookup" {
+		t.Errorf("tool = %q, want mark_lookup", fc.gotTool)
 	}
-	if fc.gotArgs["scope"] != "/docs/" || fc.gotArgs["query"] != "architecture" || fc.gotArgs["verbose"] != true ||
+	if fc.gotArgs["url"] != "/my%20docs/" || fc.gotArgs["query"] != "architecture" || fc.gotArgs["verbose"] != true ||
 		fc.gotArgs["filter"] != "tag=guide" || fc.gotArgs["limit"] != 250 {
 		t.Errorf("args = %#v", fc.gotArgs)
-	}
-	if _, ok := fc.gotArgs["url"]; ok {
-		t.Errorf("LookupAll sent world URL: %#v", fc.gotArgs)
 	}
 	if raw.Metadata["status"] != "partial" || raw.Metadata["failed"] != "1" {
 		t.Errorf("metadata = %#v", raw.Metadata)

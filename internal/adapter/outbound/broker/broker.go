@@ -26,6 +26,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -169,9 +170,9 @@ func parseWorldsTable(text string) []domain.WorldInfo {
 		if name == "" || name == "world" || strings.HasPrefix(name, "-") {
 			continue
 		}
-		url := ""
+		worldURL := ""
 		if len(cells) > 1 {
-			url = strings.TrimSpace(cells[1])
+			worldURL = strings.TrimSpace(cells[1])
 		}
 		// The `address` column (internal dial host) was added after the
 		// original two-column table; tolerate its absence for older brokers.
@@ -179,36 +180,38 @@ func parseWorldsTable(text string) []domain.WorldInfo {
 		if len(cells) > 2 {
 			address = strings.TrimSpace(cells[2])
 		}
-		out = append(out, domain.WorldInfo{Name: name, URL: url, Address: address})
+		out = append(out, domain.WorldInfo{Name: name, URL: worldURL, Address: address})
 	}
 	return out
 }
 
-// Lookup queries the catalog under req.Scope through mark_lookup. A non-empty
-// filter rides along as the tool's comma-separated key=value predicate.
+// Lookup queries one world's catalog under q.Scope.
 func (g *Gateway) Lookup(ctx context.Context, world string, q domain.LookupQuery) (domain.RawDocument, error) {
-	// verbose: the room matches and badges on tags, so it needs every one.
-	args := map[string]any{
-		"url":     markURL(world, q.Scope),
-		"query":   q.Query,
-		"verbose": true,
-	}
-	if q.Filter != "" {
-		args["filter"] = q.Filter
-	}
-	if q.Limit > 0 {
-		args["limit"] = q.Limit
-	}
-	if q.Match != "" {
-		args["match"] = q.Match
-	}
-	return g.read(ctx, toolRead{Tool: "mark_lookup", World: world, Path: q.Scope, Args: args})
+	return g.read(ctx, toolRead{
+		Tool:  "mark_lookup",
+		World: world,
+		Path:  q.Scope,
+		Args:  lookupArgs(markURL(world, q.Scope), q),
+	})
 }
 
 // LookupAll queries the same scope across every world readable by the bearer.
+// A url that names no world asks for all of them.
 func (g *Gateway) LookupAll(ctx context.Context, q domain.LookupQuery) (domain.RawDocument, error) {
+	scope := url.URL{Path: q.Scope}
+	return g.read(ctx, toolRead{
+		Tool:               "mark_lookup",
+		Path:               q.Scope,
+		Args:               lookupArgs(scope.String(), q),
+		AdditionalStatuses: []string{"partial"},
+	})
+}
+
+// lookupArgs omits unset options so the broker applies its own defaults.
+// verbose: the room matches and badges on tags, so it needs every one.
+func lookupArgs(target string, q domain.LookupQuery) map[string]any {
 	args := map[string]any{
-		"scope":   q.Scope,
+		"url":     target,
 		"query":   q.Query,
 		"verbose": true,
 	}
@@ -221,12 +224,7 @@ func (g *Gateway) LookupAll(ctx context.Context, q domain.LookupQuery) (domain.R
 	if q.Match != "" {
 		args["match"] = q.Match
 	}
-	return g.read(ctx, toolRead{
-		Tool:               "mark_lookup_all",
-		Path:               q.Scope,
-		Args:               args,
-		AdditionalStatuses: []string{"partial"},
-	})
+	return args
 }
 
 // Publish writes a document through mark_publish — the cataloging desk's write
@@ -412,7 +410,7 @@ func mapWriteError(text string) error {
 
 // toolRead is one mark_* read: the tool to call, the (world, path) the result
 // is attributed to, the tool arguments, and any non-ok statuses the caller
-// accepts (mark_lookup_all's "partial").
+// accepts (LookupAll's "partial").
 type toolRead struct {
 	Tool               string
 	World              string

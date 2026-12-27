@@ -156,8 +156,8 @@ func parseCatalogTable(body string, limit int) []domain.FloorDoc {
 	return out
 }
 
-// parseCatalogRows accepts ordinary LOOKUP paths and mark:// URLs emitted by
-// mark_lookup_all. fallbackWorld identifies ordinary paths in direct mode.
+// parseCatalogRows accepts ordinary LOOKUP paths and the mark:// URLs of a
+// lookup across worlds. fallbackWorld identifies ordinary paths in direct mode.
 func parseCatalogRows(body, fallbackWorld string, qualifiedOnly bool, limit int) []catalogRow {
 	var out []catalogRow
 	for line := range strings.SplitSeq(body, "\n") {
