@@ -543,6 +543,35 @@ func TestWorldBrandsReloadWhenTheLoaderLeaves(t *testing.T) {
 	}
 }
 
+// A logo read that runs out of time keeps the old brand for itself: a page
+// that waited on it still reads the new one.
+func TestWorldBrandsReloadWhenTheLoaderTimesOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc := inWorldSvc("")
+		raws := &hangingRaw{rawReader: svc}
+		brands := NewWorldBrands(raws)
+		old, _ := brands.For(t.Context(), "w")
+		svc.raws[WorldBrandDoc] = domain.RawDocument{Body: "```yaml\nname: New Room\n```\n"}
+		brands.ApplyChange(domain.Change{World: "w", Path: WorldBrandDoc})
+		raws.hang.Store(true)
+		short, cancel := context.WithTimeout(t.Context(), floorLogoBudget)
+		defer cancel()
+		var requests sync.WaitGroup
+		requests.Go(func() {
+			if brand, _ := brands.For(short, "w"); brand.Name != old.Name {
+				t.Errorf("the timed out request got %q, want the last good %q", brand.Name, old.Name)
+			}
+		})
+		synctest.Wait()
+		requests.Go(func() {
+			if brand, _ := brands.For(t.Context(), "w"); brand.Name != "New Room" {
+				t.Errorf("the waiting request got %q, want the new brand", brand.Name)
+			}
+		})
+		requests.Wait()
+	})
+}
+
 // slowRaw reads at once but hands one reader the answer only once let go.
 type slowRaw struct {
 	rawReader

@@ -139,8 +139,9 @@ chart) brand the room as a whole: its name, logo, favicon, and stylesheet
 apply to every page, the sign-in page included, and win over the manifest
 and env values field by field. Nothing is uploaded to the cluster and no
 pod restarts: publish the documents, or use the hub's branding desk, and
-readers see the new identity within two minutes. The file manifest stays as
-the bootstrap and the fallback for whatever the hub leaves unset. The
+readers see the new identity within two minutes, or within 15 when the
+library lost its connection to the world just then. The file manifest stays
+as the bootstrap and the fallback for whatever the hub leaves unset. The
 `terms` vocabulary remains file-only, except the librarian's name (below).
 
 Whoever may write the hub may rebrand the room, which is the same power

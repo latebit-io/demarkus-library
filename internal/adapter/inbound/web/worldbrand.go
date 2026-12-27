@@ -77,8 +77,9 @@ type worldBrand struct {
 	// librarian is honored for the hub only: the librarian serves the room.
 	librarian brandLibrarian
 
-	loaded  time.Time // zero ⇒ expired
-	settled bool      // loaded well after any change, so it may outlive worldBrandTTL
+	loaded   time.Time // zero ⇒ expired
+	settled  bool      // loaded well after any change, so it may outlive worldBrandTTL
+	fallback bool      // the last good brand, kept because a later load failed
 }
 
 // empty reports whether the world brands its pages; a librarian block alone
@@ -306,10 +307,12 @@ func (w *WorldBrands) get(ctx context.Context, world string) worldBrand {
 		return worldBrand{}
 	}
 	ttl := w.ttl(world)
+	abandoned := false // the load this request waited on ran out of its own time
 	for {
 		w.mu.Lock()
 		cached := w.byWorld[world]
-		if w.fresh(cached, ttl) {
+		// What that load fell back on is no answer to a request with time left.
+		if w.fresh(cached, ttl) && (!abandoned || !cached.fallback) {
 			w.mu.Unlock()
 			return cached
 		}
@@ -328,6 +331,7 @@ func (w *WorldBrands) get(ctx context.Context, world string) worldBrand {
 			if !load.abandoned {
 				return load.brand
 			}
+			abandoned = true
 		case <-ctx.Done():
 			return cached
 		}
@@ -392,6 +396,7 @@ func (w *WorldBrands) reload(ctx context.Context, key brandKey) (brand worldBran
 	now := w.now()
 	brand.loaded = now
 	brand.settled = err == nil && now.Sub(change.at) >= worldBrandSettle
+	brand.fallback = err != nil
 	// An invalidation since the load began may postdate what it read: keep
 	// the result as the fallback, but expired, so the next request reloads.
 	if change.gen != key.gen {
