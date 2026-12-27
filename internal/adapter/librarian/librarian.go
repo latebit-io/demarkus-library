@@ -180,9 +180,14 @@ func (l *Librarian) Ask(ctx context.Context, ask domain.LibrarianAsk) (<-chan do
 		cancel()
 		return nil, err
 	}
+	worlds, err := l.cfg.Map.WorldNames(runCtx)
+	if err != nil {
+		// Best-effort: without the names the model still has the worlds tool.
+		l.cfg.Logger.Warn("librarian: world names", "conversation", conversationTag(ask.Conversation), "err", err)
+	}
 
 	l.mu.Lock()
-	msgs := transcript(conv.exchanges, l.cfg.HistoryExchanges, ask)
+	msgs := transcript(conv.exchanges, l.cfg.HistoryExchanges, ask, worlds)
 	current := conv.run
 	l.mu.Unlock()
 

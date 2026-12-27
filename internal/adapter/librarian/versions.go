@@ -2,7 +2,6 @@ package librarian
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -44,7 +43,7 @@ func (t *versionsTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.
 	}
 	ref, _, ok := docRef(call.Function.Arguments, t.defaultWorld)
 	if !ok {
-		return errResult(errors.New("versions: path is required"))
+		return errResult(fmt.Errorf("versions: %w", errNoDocument))
 	}
 	raw, err := t.catalog.Versions(ctx, ref.World, ref.Path)
 	if err != nil {

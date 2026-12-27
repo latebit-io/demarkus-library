@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
@@ -23,6 +24,15 @@ func (s *ReadingService) readerHosts(ctx context.Context) (hostIndex, error) {
 	idx := indexHosts(worlds)
 	s.hosts.put(ctx, universe, epoch, idx)
 	return idx, nil
+}
+
+// WorldNames implements port.MapService.
+func (s *ReadingService) WorldNames(ctx context.Context) ([]string, error) {
+	hosts, err := s.readerHosts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Sorted(maps.Keys(hosts.authorized)), nil
 }
 
 // visible reports whether the reader may see world: a knowledge-system name

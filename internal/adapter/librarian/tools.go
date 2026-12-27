@@ -64,19 +64,24 @@ func (l *Librarian) describe(name, args string) domain.LibrarianStep {
 // docArgs are the arguments every document-addressed tool takes.
 type docArgs struct{ Path, World string }
 
-// docRef decodes a document-addressed call into the document it touches,
-// anchor stripped; ok is false when the path is missing or malformed.
+// errNoDocument tells the model how to address a document; docRef's callers
+// name their tool in front.
+var errNoDocument = errors.New("path must name a document, like /plans/x.md or mark://<world>/plans/x.md")
+
+// docRef decodes a document-addressed call into the document it touches and
+// its anchor. Models copy the mark:// addresses the tools print and drop
+// leading slashes, so the path resolves like a link; an address names its world.
 func docRef(args, defaultWorld string) (domain.Ref, string, bool) {
 	var in docArgs
-	if decodeArgs(args, &in) != nil || strings.TrimSpace(in.Path) == "" {
+	if decodeArgs(args, &in) != nil {
 		return domain.Ref{}, "", false
 	}
 	world := in.World
 	if world == "" {
 		world = defaultWorld
 	}
-	docPath, anchor, _ := strings.Cut(in.Path, "#")
-	return domain.Ref{World: world, Path: docPath}, anchor, true
+	target, ok := domain.ResolveHref(strings.TrimSpace(in.Path), world, "/")
+	return target.Ref, target.Fragment, ok
 }
 
 // errResult wraps err as a tool failure the model can read and react to.
@@ -100,7 +105,7 @@ type worldsTool struct{ maps port.MapService }
 func (t *worldsTool) Definition() llm.ToolDef {
 	return llm.ToolDef{Type: "function", Function: llm.FunctionDef{
 		Name:        "worlds",
-		Description: "List the universe's worlds and each world's most important documents. Call this first to orient before searching.",
+		Description: "List the universe's worlds and each world's most important documents, to browse or to see which world covers a subject.",
 		Parameters:  llm.FunctionParams{Type: "object"},
 	}}
 }
@@ -263,7 +268,7 @@ func (t *openTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Tool
 	}
 	ref, anchor, ok := docRef(call.Function.Arguments, t.defaultWorld)
 	if !ok {
-		return errResult(errors.New("open: path is required"))
+		return errResult(fmt.Errorf("open: %w", errNoDocument))
 	}
 	world, docPath := ref.World, ref.Path
 	raw, err := t.reader.Raw(ctx, world, docPath)

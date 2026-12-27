@@ -3,6 +3,7 @@ package librarian
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -538,7 +539,9 @@ func TestAsk_PersonaShapesSystemPrompt(t *testing.T) {
 	t.Parallel()
 
 	provider := answers(2)
-	l := newTestLibrarian(t, provider, newFakePorts())
+	ports := newFakePorts()
+	ports.worlds = []string{"latebit", "root"}
+	l := newTestLibrarian(t, provider, ports)
 	ch, err := l.Ask(context.Background(), domain.LibrarianAsk{
 		Conversation: "conv-1", Question: "hello",
 		Persona: domain.LibrarianPersona{Name: "Ada", Universe: "Library", Instructions: "Speak plainly."},
@@ -552,6 +555,7 @@ func TestAsk_PersonaShapesSystemPrompt(t *testing.T) {
 	requests := provider.Requests()
 	branded, stock := requests[0].Messages[0].Content, requests[1].Messages[0].Content
 	if !strings.HasPrefix(branded, "You are Ada, the librarian of a demarkus library") ||
+		!strings.Contains(branded, "The worlds this reader can open: latebit, root.") ||
 		!strings.HasSuffix(branded, "Speak plainly.") {
 		t.Errorf("branded system prompt = %q", branded)
 	}
@@ -564,9 +568,36 @@ func TestSystemPrompt_CapsInstructionsInCharacters(t *testing.T) {
 	t.Parallel()
 
 	long := strings.Repeat("é", domain.MaxLibrarianInstructions+10)
-	prompt := systemPrompt(domain.LibrarianPersona{Instructions: long})
+	prompt := systemPrompt(domain.LibrarianPersona{Instructions: long}, nil)
 	if got := strings.Count(prompt, "é"); got != domain.MaxLibrarianInstructions {
 		t.Errorf("prompt keeps %d characters of the instructions; want %d", got, domain.MaxLibrarianInstructions)
+	}
+}
+
+func TestSystemPrompt_BoundsTheWorldList(t *testing.T) {
+	t.Parallel()
+
+	names := make([]string, maxPromptWorlds+3)
+	for i := range names {
+		names[i] = fmt.Sprintf("w%03d", i)
+	}
+	tests := []struct {
+		name       string
+		worlds     []string
+		want, omit string
+	}{
+		{name: "none", omit: "this reader can open"},
+		{name: "at the bound", worlds: names[:maxPromptWorlds], want: names[maxPromptWorlds-1] + ".", omit: "more the worlds tool lists"},
+		{name: "past the bound", worlds: names, want: names[maxPromptWorlds-1] + ", and 3 more the worlds tool lists.", omit: names[maxPromptWorlds]},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			prompt := systemPrompt(domain.LibrarianPersona{}, tt.worlds)
+			if !strings.Contains(prompt, tt.want) || strings.Contains(prompt, tt.omit) {
+				t.Errorf("prompt = %q; want %q and not %q", prompt, tt.want, tt.omit)
+			}
+		})
 	}
 }
 
@@ -576,8 +607,13 @@ func TestAsk_LogsUsageWithoutTheSessionKey(t *testing.T) {
 	var logs strings.Builder
 	var mu sync.Mutex
 	ports := newFakePorts()
+	ports.worldsErr = errors.New("broker down") // logged, never fatal to the ask
+	provider := llmtest.NewScripted(
+		llmtest.ToolCalls(llmtest.Call("c1", "open", `{}`), llmtest.Call("c2", "open", `{"path":"/ops/deploy.md"}`)),
+		llmtest.Text("Here."),
+	)
 	l, err := New(Config{
-		Provider: answers(1), Reader: ports, Catalog: ports, Graph: ports, Map: ports,
+		Provider: provider, Reader: ports, Catalog: ports, Graph: ports, Map: ports,
 		Logger: slog.New(slog.NewTextHandler(&lockedWriter{mu: &mu, w: &logs}, nil)),
 	})
 	if err != nil {
@@ -588,8 +624,11 @@ func TestAsk_LogsUsageWithoutTheSessionKey(t *testing.T) {
 	mu.Lock()
 	line := logs.String()
 	mu.Unlock()
-	if !strings.Contains(line, `msg="librarian ask"`) || !strings.Contains(line, "outcome=answered") || !strings.Contains(line, "turns=1") {
+	if !strings.Contains(line, `msg="librarian ask"`) || !strings.Contains(line, "outcome=answered") || !strings.Contains(line, "turns=2 tool_calls=2 failed_calls=1") {
 		t.Errorf("usage line = %q", line)
+	}
+	if !strings.Contains(line, "broker down") {
+		t.Errorf("failed world list not logged: %q", line)
 	}
 	if strings.Contains(line, "secret-session-cookie") {
 		t.Errorf("session key logged: %q", line)

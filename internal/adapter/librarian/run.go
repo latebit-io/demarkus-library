@@ -327,7 +327,7 @@ func (l *Librarian) translate(conv *conversation, current *run) {
 			l.mu.Unlock()
 			l.cfg.Logger.Info("librarian ask",
 				"conversation", conversationTag(conv.key), "outcome", outcome,
-				"turns", e.Usage.Turns, "tool_calls", e.Usage.ToolCalls,
+				"turns", e.Usage.Turns, "tool_calls", e.Usage.ToolCalls, "failed_calls", path.failed,
 				"prompt_tokens", e.Usage.PromptTokens, "completion_tokens", e.Usage.CompletionTokens,
 				"cached_tokens", e.Usage.CachedTokens, "cache_write_tokens", e.Usage.CacheWriteTokens,
 				"duration_ms", l.now().Sub(current.started).Milliseconds())

@@ -331,6 +331,40 @@ func TestOpenTool_RecordsSourceForTheRun(t *testing.T) {
 	}
 }
 
+func TestDocRef_ResolvesHowAModelWritesPaths(t *testing.T) {
+	t.Parallel()
+
+	ref := func(world, path string) domain.Ref { return domain.Ref{World: world, Path: path} }
+	tests := []struct {
+		name, args string
+		want       domain.Ref
+		anchor     string
+		wantOK     bool
+	}{
+		{name: "absolute path", args: `{"path":"/plans/x.md"}`, want: ref("root", "/plans/x.md"), wantOK: true},
+		{name: "named world", args: `{"path":"/plans/x.md","world":"latebit"}`, want: ref("latebit", "/plans/x.md"), wantOK: true},
+		{name: "no leading slash", args: `{"path":"plans/x.md","world":"latebit"}`, want: ref("latebit", "/plans/x.md"), wantOK: true},
+		{name: "bare file name", args: `{"path":" index.md "}`, want: ref("root", "/index.md"), wantOK: true},
+		{name: "full address", args: `{"path":"mark://latebit/plans/x.md"}`, want: ref("latebit", "/plans/x.md"), wantOK: true},
+		{name: "full address beats the world", args: `{"path":"mark://latebit/plans/x.md","world":"root"}`, want: ref("latebit", "/plans/x.md"), wantOK: true},
+		{name: "section of an edition", args: `{"path":"mark://latebit/plans/x.md/v3#next-steps"}`, want: ref("latebit", "/plans/x.md/v3"), anchor: "next-steps", wantOK: true},
+		{name: "listing stays a listing", args: `{"path":"plans/"}`, want: ref("root", "/plans/"), wantOK: true},
+		{name: "web address", args: `{"path":"https://example.com/x.md"}`},
+		{name: "section alone", args: `{"path":"#next-steps"}`},
+		{name: "blank", args: `{"path":" "}`},
+		{name: "malformed", args: `{"path":`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, anchor, ok := docRef(tt.args, "root")
+			if got != tt.want || anchor != tt.anchor || ok != tt.wantOK {
+				t.Errorf("docRef(%s) = %+v, %q, %v; want %+v, %q, %v", tt.args, got, anchor, ok, tt.want, tt.anchor, tt.wantOK)
+			}
+		})
+	}
+}
+
 func TestDescribe_NarratesToolCalls(t *testing.T) {
 	t.Parallel()
 

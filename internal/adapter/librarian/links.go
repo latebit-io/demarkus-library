@@ -2,7 +2,6 @@ package librarian
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -47,7 +46,7 @@ func (t *linksTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Too
 	}
 	ref, _, ok := docRef(call.Function.Arguments, t.defaultWorld)
 	if !ok {
-		return errResult(errors.New("links: path is required"))
+		return errResult(fmt.Errorf("links: %w", errNoDocument))
 	}
 	if domain.IsListingPath(ref.Path) {
 		return errResult(fmt.Errorf("links: %s is a listing, not a document — find its documents instead", ref.Path))
