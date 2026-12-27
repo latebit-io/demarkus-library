@@ -572,6 +572,41 @@ func TestWorldBrandsReloadWhenTheLoaderTimesOut(t *testing.T) {
 	})
 }
 
+// Anyone signed in can post a save for any world name, so the record of a
+// change goes once no brand depends on it any more.
+func TestWorldBrandsForgetOldChanges(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		brands := NewWorldBrands(inWorldSvc(""))
+		for _, world := range []string{"a", "b", "c"} {
+			brands.Invalidate(world)
+		}
+		time.Sleep(worldBrandSettle)
+		brands.Invalidate("d")
+		if _, kept := brands.changes["d"]; !kept || len(brands.changes) != 1 {
+			t.Errorf("changes = %v, want the recent one alone", brands.changes)
+		}
+	})
+}
+
+// A load outliving the record of a change it missed would pass for fresh.
+func TestWorldBrandsKeepAChangeWhileALoadRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		raws := &brandRaws{modes: map[string]brandMode{"w": brandStuck}, free: make(chan struct{})}
+		brands := NewWorldBrands(raws)
+		var loading sync.WaitGroup
+		loading.Go(func() { brands.For(t.Context(), "w") })
+		synctest.Wait()
+		brands.ApplyChange(domain.Change{World: "w", Path: WorldBrandDoc})
+		time.Sleep(worldBrandSettle)
+		brands.Invalidate("other")
+		close(raws.free)
+		loading.Wait()
+		if brand := brands.byWorld["w"]; !brand.loaded.IsZero() {
+			t.Error("a load from before the change was kept as fresh")
+		}
+	})
+}
+
 // slowRaw reads at once but hands one reader the answer only once let go.
 type slowRaw struct {
 	rawReader

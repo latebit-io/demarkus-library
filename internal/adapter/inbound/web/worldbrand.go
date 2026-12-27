@@ -279,7 +279,9 @@ func (w *WorldBrands) Invalidate(world string) {
 
 // markChanged records an invalidation; w.mu is held.
 func (w *WorldBrands) markChanged(key string) {
-	w.changes[key] = brandChange{gen: w.changes[key].gen + 1, at: w.now()}
+	now := w.now()
+	w.sweep(now)
+	w.changes[key] = brandChange{gen: w.changes[key].gen + 1, at: now}
 }
 
 // ApplyChange expires the world's cached brand when a change touches a
@@ -417,9 +419,9 @@ func (w *WorldBrands) reload(ctx context.Context, key brandKey) (brand worldBran
 	return brand, abandoned
 }
 
-// sweep drops expired entries of worlds without branding, which have nothing
-// to fall back on: anyone can ask for any world name. Once a minute, since it
-// walks them all under the lock every page takes.
+// sweep drops expired entries of worlds without branding, and changes too old
+// to matter to any brand or load: anyone can ask for any world name. Once a
+// minute, since it walks them all under the lock every page takes.
 func (w *WorldBrands) sweep(now time.Time) {
 	if now.Sub(w.swept) < worldBrandTTL {
 		return
@@ -428,6 +430,15 @@ func (w *WorldBrands) sweep(now time.Time) {
 	for world := range w.byWorld {
 		if brand := w.byWorld[world]; brand.unbranded() && !w.fresh(brand, w.ttl(world)) {
 			delete(w.byWorld, world)
+		}
+	}
+	loading := map[string]bool{}
+	for key := range w.loads {
+		loading[domain.WorldKey(key.world)] = true
+	}
+	for key, change := range w.changes {
+		if !loading[key] && now.Sub(change.at) >= worldBrandSettle {
+			delete(w.changes, key)
 		}
 	}
 }
