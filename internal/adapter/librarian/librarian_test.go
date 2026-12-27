@@ -453,6 +453,51 @@ func TestStop_EndsRunAndKeepsStoppedExchange(t *testing.T) {
 	l.Stop("nobody")
 }
 
+// heldWorlds parks the world list until the ask's ctx ends.
+type heldWorlds struct {
+	*fakePorts
+	reading chan struct{}
+}
+
+func (h heldWorlds) WorldNames(ctx context.Context) ([]string, error) {
+	close(h.reading)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestStop_ReachesAnAskBeforeItsAgentStarts(t *testing.T) {
+	t.Parallel()
+
+	provider := answers(1)
+	ports := newFakePorts()
+	held := heldWorlds{fakePorts: ports, reading: make(chan struct{})}
+	l, err := New(Config{
+		Provider: provider, Reader: ports, Catalog: ports, Graph: ports, Map: held,
+		RunTimeout: 5 * time.Second, // a lost stop fails here instead of hanging
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	go func() {
+		<-held.reading
+		l.Stop("conv-1")
+	}()
+	evs := collect(t, mustAsk(t, l, "conv-1", "never mind"))
+
+	if last := evs[len(evs)-1]; last.Kind != domain.LibrarianDone || !last.Stopped {
+		t.Errorf("events = %+v; want them to end stopped", evs)
+	}
+	if got := len(provider.Requests()); got != 0 {
+		t.Errorf("model asked %d times after the stop; want none", got)
+	}
+	if hist := l.History("conv-1"); len(hist) != 1 || !hist[0].Stopped {
+		t.Errorf("History = %+v; want one stopped exchange", hist)
+	}
+	if err := l.Reset("conv-1"); err != nil {
+		t.Errorf("Reset after the stop = %v; want the slot free", err)
+	}
+}
+
 func TestAsk_ToolCallsOfOneTurnRunTogether(t *testing.T) {
 	t.Parallel()
 
@@ -814,7 +859,7 @@ func TestAcquire_PublishesACompleteRun(t *testing.T) {
 	t.Parallel()
 
 	l := newTestLibrarian(t, llmtest.NewScripted(), newFakePorts())
-	conv, err := l.acquire(domain.LibrarianAsk{ID: "ask-1", Conversation: "conv-1", Question: "q"}, func() {})
+	conv, err := l.acquire(domain.LibrarianAsk{ID: "ask-1", Conversation: "conv-1", Question: "q"}, func(error) {})
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}

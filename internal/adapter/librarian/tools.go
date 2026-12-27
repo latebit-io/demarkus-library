@@ -69,19 +69,24 @@ type docArgs struct{ Path, World string }
 var errNoDocument = errors.New("path must name a document, like /plans/x.md or mark://<world>/plans/x.md")
 
 // docRef decodes a document-addressed call into the document it touches and
-// its anchor. Models copy the mark:// addresses the tools print and drop
-// leading slashes, so the path resolves like a link; an address names its world.
+// its anchor. Models drop leading slashes and copy the mark:// addresses the
+// tools print; those are not URL-escaped, so nothing here is decoded.
 func docRef(args, defaultWorld string) (domain.Ref, string, bool) {
 	var in docArgs
 	if decodeArgs(args, &in) != nil {
 		return domain.Ref{}, "", false
 	}
 	world := in.World
+	docPath, anchor, _ := strings.Cut(strings.TrimSpace(in.Path), "#")
+	if address, ok := strings.CutPrefix(docPath, "mark://"); ok {
+		world, docPath, _ = strings.Cut(address, "/")
+	} else if docPath == "" || strings.Contains(docPath, "://") {
+		return domain.Ref{}, "", false
+	}
 	if world == "" {
 		world = defaultWorld
 	}
-	target, ok := domain.ResolveHref(strings.TrimSpace(in.Path), world, "/")
-	return target.Ref, target.Fragment, ok
+	return domain.Ref{World: world, Path: "/" + strings.TrimPrefix(docPath, "/")}, anchor, true
 }
 
 // errResult wraps err as a tool failure the model can read and react to.

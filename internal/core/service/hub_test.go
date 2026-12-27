@@ -343,10 +343,12 @@ func TestWorldNamesAreTheReadersOwn(t *testing.T) {
 	}}
 	svc := NewReadingService(gw, fakeRenderer{}, nil)
 	for reader, want := range map[string][]string{"a": {"latebit", "team"}, "b": {"root"}} {
-		got, err := svc.WorldNames(port.WithReader(t.Context(), reader))
-		if err != nil || !slices.Equal(got, want) {
-			t.Errorf("reader %s: WorldNames = %v, %v; want %v", reader, got, err, want)
-		}
+		t.Run(reader, func(t *testing.T) {
+			got, err := svc.WorldNames(port.WithReader(t.Context(), reader))
+			if err != nil || !slices.Equal(got, want) {
+				t.Errorf("WorldNames = %v, %v; want %v", got, err, want)
+			}
+		})
 	}
 }
 

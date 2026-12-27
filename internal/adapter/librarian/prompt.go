@@ -63,8 +63,8 @@ func worldList(names []string) string {
 		names, rest = names[:maxPromptWorlds], fmt.Sprintf(", and %d more the worlds tool lists", extra)
 	}
 	return "\n\nThe worlds this reader can open: " + strings.Join(names, ", ") + rest + `.
-In a tool call or link, use only these names or the host of a mark:// address
-you have read, never a project, tag, or directory.`
+In a tool call or link, use only these names or a world a tool result or a
+mark:// address names, never a project, tag, or directory.`
 }
 
 // systemPrompt introduces the librarian as the room presents it (ADR 0008).
