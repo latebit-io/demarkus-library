@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/latebit-io/demarkus-library/internal/adapter/bearer"
@@ -21,7 +22,10 @@ import (
 type worldFeed struct {
 	world   string
 	stopped chan string
+	down    bool // runs, but its watch is not open
 }
+
+func (f worldFeed) Follows(world string) bool { return world == f.world && !f.down }
 
 func (f worldFeed) Changes(ctx context.Context) <-chan domain.Change {
 	out := make(chan domain.Change)
@@ -58,12 +62,9 @@ func (l *lister) list(context.Context) ([]string, error) {
 }
 
 func newTestWorlds(l *lister, stopped chan string) *Worlds {
-	return &Worlds{
-		list:   l.list,
-		feed:   func(world string) port.ChangeFeed { return worldFeed{world: world, stopped: stopped} },
-		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		relist: 5 * time.Millisecond, retryMin: time.Millisecond, retryMax: 4 * time.Millisecond, roomPoll: time.Millisecond,
-	}
+	w := NewWorlds(l.list, func(world string) port.ChangeFeed { return worldFeed{world: world, stopped: stopped} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w.relist, w.retryMin, w.retryMax, w.roomPoll = 5*time.Millisecond, time.Millisecond, 4*time.Millisecond, time.Millisecond
+	return w
 }
 
 // A failed list is retried; then every listed world gets one feed, and their
@@ -107,6 +108,43 @@ func TestWorldsStopsTheFeedOfAWorldGone(t *testing.T) {
 	case change := <-changes:
 		t.Errorf("a feed restarted: %+v", change)
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// Only a listed world with a running feed is followed.
+func TestWorldsFollowsItsRunningFeeds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &lister{script: []listResult{{names: []string{"root", "team-a"}}, {names: []string{"root"}}}}
+		stopped := make(chan string, 4)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		w := newTestWorlds(l, stopped)
+		if w.Follows("root") {
+			t.Error("follows root before any feed runs")
+		}
+		receive(t, w.Changes(ctx), 2)
+		<-stopped
+		synctest.Wait()
+		if !w.Follows("root") || w.Follows("team-a") || w.Follows("h.example.org") {
+			t.Errorf("root followed = %v, team-a gone = %v, a world never listed = %v; want true, false, false", w.Follows("root"), w.Follows("team-a"), w.Follows("h.example.org"))
+		}
+	})
+}
+
+// A listed world whose feed runs without an open watch, as when no reader's
+// session can carry it, is not followed.
+func TestWorldsDoesNotFollowAFeedThatIsDown(t *testing.T) {
+	l := &lister{script: []listResult{{names: []string{"root", "team-a"}}}}
+	stopped := make(chan string, 4)
+	w := newTestWorlds(l, stopped)
+	w.feed = func(world string) port.ChangeFeed {
+		return worldFeed{world: world, stopped: stopped, down: world == "team-a"}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	receive(t, w.Changes(ctx), 2)
+	if !w.Follows("root") || w.Follows("team-a") {
+		t.Errorf("root followed = %v, team-a with its watch down = %v; want true, false", w.Follows("root"), w.Follows("team-a"))
 	}
 }
 

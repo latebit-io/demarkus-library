@@ -64,6 +64,18 @@ func TestBrandingDeskPrefills(t *testing.T) {
 	}
 }
 
+// A save writes the form back whole, so a form prefilled from the cache would
+// undo a publish this pod has not heard of yet.
+func TestBrandingDeskPrefillsFromAFreshRead(t *testing.T) {
+	svc := inWorldSvc("")
+	app, brands := deskApp(t, svc)
+	brands.For(t.Context(), "soul.demarkus.io")
+	svc.raws[WorldBrandDoc] = domain.RawDocument{Body: "```yaml\nname: New Room\n```\n"}
+	if body := get(app, "/w/soul.demarkus.io/branding").Body.String(); !strings.Contains(body, `name="name" value="New Room"`) {
+		t.Error("the desk was prefilled from the cache")
+	}
+}
+
 func TestBrandingDeskSavePublishesFencedDocs(t *testing.T) {
 	svc := &fakeReading{raws: map[string]domain.RawDocument{}, editErr: domain.ErrNotFound,
 		doc: domain.Document{Title: "X", Path: "/x.md", HTML: "<p>x</p>"}}

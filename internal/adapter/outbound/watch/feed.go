@@ -7,6 +7,7 @@ package watch
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/latebit-io/demarkus-library/internal/adapter/outbound/world"
@@ -49,6 +50,7 @@ type Feed struct {
 	retryMin time.Duration
 	retryMax time.Duration
 	roomPoll time.Duration
+	live     atomic.Bool // a watch is open
 }
 
 // compile-time check that Feed satisfies the outbound port.
@@ -95,6 +97,11 @@ func (f *Feed) Changes(ctx context.Context) <-chan domain.Change {
 	return out
 }
 
+// Follows implements port.ChangeFeed.
+func (f *Feed) Follows(name string) bool {
+	return f.live.Load() && domain.WorldKey(name) == domain.WorldKey(f.world)
+}
+
 // run keeps one watch open until ctx ends. Each reopen resumes from the last
 // cursor read, and the server answers resync when that cursor is gone, so no
 // change goes unreported.
@@ -112,7 +119,9 @@ func (f *Feed) run(ctx context.Context, out chan<- domain.Change) {
 				err = send(ctx, out, domain.Change{World: f.world, Resync: true})
 			}
 			if err == nil {
+				f.live.Store(true)
 				err = f.follow(ctx, watch, out)
+				f.live.Store(false)
 			}
 			since = watch.Cursor()
 			watch.Close()

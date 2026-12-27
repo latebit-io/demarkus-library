@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/latebit-io/demarkus-library/internal/adapter/bearer"
@@ -154,6 +155,40 @@ func TestFeedReopensFromLastCursor(t *testing.T) {
 	if len(o.sinces) < 3 || !o.sinces[0].IsZero() || o.sinces[1] != resume || o.sinces[2] != resume {
 		t.Errorf("subscribe cursors = %v, want [zero %v %v]", o.sinces, resume, resume)
 	}
+}
+
+// A world is followed only while its watch is open, however it is spelled.
+func TestFeedFollowsWhileItsWatchIsOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := &opener{}
+		open := make(chan struct{})
+		f := newTestFeed(o)
+		f.open = func(ctx context.Context, since protocol.Cursor) (noticeSource, error) {
+			select {
+			case <-open:
+				return o.open(ctx, since)
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		changes := f.Changes(ctx)
+		synctest.Wait()
+		if f.Follows("h.example.org") {
+			t.Error("follows the world before its watch opened")
+		}
+		close(open)
+		receive(t, changes, 1)
+		synctest.Wait()
+		if !f.Follows("h.example.org") || !f.Follows("h.example.org:6309") || f.Follows("other.example.org") {
+			t.Error("an open watch must follow its own world, under either spelling, and no other")
+		}
+		cancel()
+		synctest.Wait()
+		if f.Follows("h.example.org") {
+			t.Error("follows the world after its watch closed")
+		}
+	})
 }
 
 // The channel closes once ctx ends; the first watch's resync may race the

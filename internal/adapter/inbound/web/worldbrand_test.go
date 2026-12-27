@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/labstack/echo/v5"
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
+	"github.com/latebit-io/demarkus-library/internal/core/port"
 )
 
 // inWorldSvc is a reading fake whose world publishes its own branding under
@@ -303,21 +307,22 @@ func TestWorldBrandsApplyChange(t *testing.T) {
 		change   domain.Change
 		reloaded bool
 	}{
-		{"branding document", domain.Change{World: "w:6309", Path: WorldBrandDoc}, true},
-		{"stylesheet", domain.Change{World: "w:6309", Path: WorldBrandCSS}, true},
-		{"resync", domain.Change{World: "w:6309", Resync: true}, true},
-		{"another document", domain.Change{World: "w:6309", Path: "/notes/x.md"}, false},
+		{"branding document", domain.Change{World: "w.example:6309", Path: WorldBrandDoc}, true},
+		{"stylesheet", domain.Change{World: "w.example:6309", Path: WorldBrandCSS}, true},
+		{"resync", domain.Change{World: "w.example:6309", Resync: true}, true},
+		{"another world", domain.Change{World: "other.example:6309", Resync: true}, false},
+		{"another document", domain.Change{World: "w.example:6309", Path: "/notes/x.md"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			svc := inWorldSvc("")
 			svc.trackRaw = true
 			brands := NewWorldBrands(svc)
-			brands.For(context.Background(), "w")
+			brands.For(context.Background(), "w.example")
 			loaded := len(svc.calls)
 
 			brands.ApplyChange(tt.change)
-			brands.For(context.Background(), "w")
+			brands.For(context.Background(), "w.example")
 
 			if got := len(svc.calls) > loaded; got != tt.reloaded {
 				t.Errorf("reloaded = %v, want %v", got, tt.reloaded)
@@ -376,5 +381,289 @@ func TestWorldBrandsLoadAcrossAChangeStaysExpired(t *testing.T) {
 	brands.For(context.Background(), "w")
 	if len(svc.calls) == reads {
 		t.Error("served the load that raced the change; want a reload")
+	}
+}
+
+// A followed world's brand is kept far longer, except where that would pin
+// something wrong: just after a change, after a reload that failed, and once
+// its changes stop arriving.
+func TestWorldBrandsKeepLongerWithChangeHints(t *testing.T) {
+	const oneLoad = 3 // branding.md, the stylesheet and the logo
+	svc := inWorldSvc("")
+	svc.trackRaw = true
+	following := true
+	brands := NewWorldBrands(svc).WithChangeHints(func(world string) bool { return following && world == "w" })
+	now := time.Unix(0, 0)
+	brands.now = func() time.Time { return now }
+	reads := func(after time.Duration) int {
+		now = now.Add(after)
+		before := len(svc.calls)
+		if brand, ok := brands.For(t.Context(), "w"); !ok || brand.Name != "Soul Room" {
+			t.Fatalf("at %v: brand = %+v, %v", now.Unix(), brand, ok)
+		}
+		return len(svc.calls) - before
+	}
+	step := func(what string, got, want int) {
+		t.Helper()
+		if got != want {
+			t.Errorf("%s: %d reads, want %d", what, got, want)
+		}
+	}
+
+	step("first request", reads(0), oneLoad)
+	step("minutes later", reads(worldBrandFollowedTTL-time.Second), 0)
+	step("past the long TTL", reads(time.Second), oneLoad)
+
+	brands.ApplyChange(domain.Change{World: "w", Path: WorldBrandDoc})
+	step("after a change", reads(time.Second), oneLoad)
+	step("a minute after the change", reads(worldBrandTTL), oneLoad)
+	step("once settled", reads(worldBrandTTL), oneLoad)
+	step("minutes after settling", reads(worldBrandFollowedTTL-time.Second), 0)
+
+	following = false
+	step("its feed went down", reads(0), oneLoad)
+	step("a minute without a feed", reads(worldBrandTTL), oneLoad)
+	following = true
+	step("its feed came back", reads(worldBrandTTL), 0)
+	step("past the long TTL again", reads(worldBrandFollowedTTL), oneLoad)
+
+	published := svc.raws
+	svc.raws, svc.err = nil, errors.New("broker: timeout")
+	step("a failed reload", reads(worldBrandFollowedTTL), 1)
+	svc.raws, svc.err = published, nil
+	step("a minute after the failure", reads(worldBrandTTL), oneLoad)
+}
+
+// One page's parallel requests share a load; another reader's do not, and
+// neither does a request made after a change the load may have missed.
+func TestWorldBrandsShareOneLoadPerReader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		raws := &brandRaws{modes: map[string]brandMode{"w": brandStuck}, free: make(chan struct{})}
+		brands := NewWorldBrands(raws)
+		var requests sync.WaitGroup
+		request := func(reader string, n int) {
+			for range n {
+				requests.Go(func() {
+					if _, ok := brands.For(port.WithReader(t.Context(), reader), "w"); !ok {
+						t.Errorf("reader %s got no brand", reader)
+					}
+				})
+			}
+			synctest.Wait()
+		}
+		request("ann", 8)
+		if n := raws.reads.Load(); n != 1 {
+			t.Errorf("8 requests by one reader started %d loads, want 1", n)
+		}
+		request("bob", 1)
+		if n := raws.reads.Load(); n != 2 {
+			t.Errorf("a second reader: %d loads, want 2", n)
+		}
+		brands.ApplyChange(domain.Change{World: "w", Path: WorldBrandDoc})
+		request("ann", 1)
+		if n := raws.reads.Load(); n != 3 {
+			t.Errorf("a request after a change: %d loads, want 3", n)
+		}
+		close(raws.free)
+		requests.Wait()
+	})
+}
+
+// A request waiting on another's load leaves at its own deadline, with the
+// last good brand when there is one.
+func TestWorldBrandsWaitersKeepTheirDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		raws := &brandRaws{modes: map[string]brandMode{"w": brandLogo}, free: make(chan struct{})}
+		brands := NewWorldBrands(raws)
+		if _, ok := brands.For(t.Context(), "w"); !ok {
+			t.Fatal("first load got no brand")
+		}
+		raws.set("w", brandStuck)
+		brands.ApplyChange(domain.Change{World: "w", Path: WorldBrandDoc})
+		var loading sync.WaitGroup
+		loading.Go(func() { brands.For(t.Context(), "w") })
+		synctest.Wait()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		if _, ok := brands.For(ctx, "w"); !ok {
+			t.Error("the waiting request lost the last good brand")
+		}
+		if waited := time.Since(start); waited != 100*time.Millisecond {
+			t.Errorf("waited %v, want its 100ms deadline", waited)
+		}
+		close(raws.free)
+		loading.Wait()
+	})
+}
+
+// hangingRaw holds a read until its reader gives up, once per hang.
+type hangingRaw struct {
+	rawReader
+	hang atomic.Bool
+}
+
+func (h *hangingRaw) Raw(ctx context.Context, world, path string) (domain.RawDocument, error) {
+	if h.hang.Swap(false) {
+		<-ctx.Done()
+		return domain.RawDocument{}, ctx.Err()
+	}
+	return h.rawReader.Raw(ctx, world, path)
+}
+
+// A reader who leaves takes their load along, so those who waited on it load
+// for themselves: not a world without a brand, nor the one a change replaced.
+func TestWorldBrandsReloadWhenTheLoaderLeaves(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			svc := inWorldSvc("")
+			raws := &hangingRaw{rawReader: svc}
+			brands := NewWorldBrands(raws)
+			if cached {
+				brands.For(t.Context(), "w")
+				svc.raws[WorldBrandDoc] = domain.RawDocument{Body: "```yaml\nname: New Room\n```\n"}
+				brands.ApplyChange(domain.Change{World: "w", Path: WorldBrandDoc})
+			}
+			want, _ := NewWorldBrands(svc).For(t.Context(), "w")
+			raws.hang.Store(true)
+			leaving, leave := context.WithCancel(t.Context())
+			var requests sync.WaitGroup
+			requests.Go(func() { brands.For(leaving, "w") })
+			synctest.Wait()
+			requests.Go(func() {
+				if brand, ok := brands.For(t.Context(), "w"); !ok || brand.Name != want.Name {
+					t.Errorf("cached before = %v: the waiting request got %+v, %v; want %q", cached, brand, ok, want.Name)
+				}
+			})
+			synctest.Wait()
+			leave()
+			requests.Wait()
+		})
+	}
+}
+
+// A logo read that runs out of time keeps the old brand for itself: a page
+// that waited on it still reads the new one.
+func TestWorldBrandsReloadWhenTheLoaderTimesOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc := inWorldSvc("")
+		raws := &hangingRaw{rawReader: svc}
+		brands := NewWorldBrands(raws)
+		old, _ := brands.For(t.Context(), "w")
+		svc.raws[WorldBrandDoc] = domain.RawDocument{Body: "```yaml\nname: New Room\n```\n"}
+		brands.ApplyChange(domain.Change{World: "w", Path: WorldBrandDoc})
+		raws.hang.Store(true)
+		short, cancel := context.WithTimeout(t.Context(), floorLogoBudget)
+		defer cancel()
+		var requests sync.WaitGroup
+		requests.Go(func() {
+			if brand, _ := brands.For(short, "w"); brand.Name != old.Name {
+				t.Errorf("the timed out request got %q, want the last good %q", brand.Name, old.Name)
+			}
+		})
+		synctest.Wait()
+		requests.Go(func() {
+			if brand, _ := brands.For(t.Context(), "w"); brand.Name != "New Room" {
+				t.Errorf("the waiting request got %q, want the new brand", brand.Name)
+			}
+		})
+		requests.Wait()
+	})
+}
+
+// Anyone signed in can post a save for any world name, so the record of a
+// change goes once no brand depends on it any more.
+func TestWorldBrandsForgetOldChanges(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		brands := NewWorldBrands(inWorldSvc(""))
+		for _, world := range []string{"a", "b", "c"} {
+			brands.Invalidate(world)
+		}
+		time.Sleep(worldBrandSettle)
+		brands.Invalidate("d")
+		if _, kept := brands.changes["d"]; !kept || len(brands.changes) != 1 {
+			t.Errorf("changes = %v, want the recent one alone", brands.changes)
+		}
+	})
+}
+
+// A load outliving the record of a change it missed would pass for fresh.
+func TestWorldBrandsKeepAChangeWhileALoadRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		raws := &brandRaws{modes: map[string]brandMode{"w": brandStuck}, free: make(chan struct{})}
+		brands := NewWorldBrands(raws)
+		var loading sync.WaitGroup
+		loading.Go(func() { brands.For(t.Context(), "w") })
+		synctest.Wait()
+		brands.ApplyChange(domain.Change{World: "w", Path: WorldBrandDoc})
+		time.Sleep(worldBrandSettle)
+		brands.Invalidate("other")
+		close(raws.free)
+		loading.Wait()
+		if brand := brands.byWorld["w"]; !brand.loaded.IsZero() {
+			t.Error("a load from before the change was kept as fresh")
+		}
+	})
+}
+
+// slowRaw reads at once but hands one reader the answer only once let go.
+type slowRaw struct {
+	rawReader
+	reader string
+	answer chan struct{}
+}
+
+func (r slowRaw) Raw(ctx context.Context, world, path string) (domain.RawDocument, error) {
+	raw, err := r.rawReader.Raw(ctx, world, path)
+	if port.ReaderKey(ctx) == r.reader {
+		<-r.answer
+	}
+	return raw, err
+}
+
+// A slow load that read the old brand does not replace the new one another
+// reader loaded meanwhile, which is what a failing world falls back on.
+func TestWorldBrandsKeepWhatWasLoadedAfterAChange(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc := inWorldSvc("")
+		ann, bob := port.WithReader(t.Context(), "ann"), port.WithReader(t.Context(), "bob")
+		raws := slowRaw{rawReader: svc, reader: port.ReaderKey(bob), answer: make(chan struct{})}
+		brands := NewWorldBrands(raws)
+		var slow sync.WaitGroup
+		slow.Go(func() { brands.For(bob, "w") })
+		synctest.Wait()
+		svc.raws[WorldBrandDoc] = domain.RawDocument{Body: "```yaml\nname: New Room\n```\n"}
+		brands.ApplyChange(domain.Change{World: "w", Path: WorldBrandDoc})
+		brands.For(ann, "w")
+		close(raws.answer)
+		slow.Wait()
+
+		svc.raws, svc.err = nil, errors.New("broker: timeout")
+		if brand, ok := brands.For(ann, "w"); !ok || brand.Name != "New Room" {
+			t.Errorf("after the slow load = %+v, %v; want New Room", brand, ok)
+		}
+	})
+}
+
+// Anyone can ask for any world, so names without branding do not pile up.
+func TestWorldBrandsForgetWorldsWithoutBranding(t *testing.T) {
+	svc := inWorldSvc("")
+	brands := NewWorldBrands(svc)
+	now := time.Unix(0, 0)
+	brands.now = func() time.Time { return now }
+	if _, ok := brands.For(t.Context(), "w"); !ok {
+		t.Fatal("the branded world got no brand")
+	}
+	svc.raws = nil
+	for i := range 50 {
+		if _, ok := brands.For(t.Context(), fmt.Sprintf("made-up-%d", i)); ok {
+			t.Fatal("a made-up world got a brand")
+		}
+	}
+	now = now.Add(worldBrandTTL)
+	brands.For(t.Context(), "last")
+	if _, kept := brands.byWorld["w"]; !kept || len(brands.byWorld) != 2 {
+		t.Errorf("%d worlds cached, want the branded one and the last", len(brands.byWorld))
 	}
 }
