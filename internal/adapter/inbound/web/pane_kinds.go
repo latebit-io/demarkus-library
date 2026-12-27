@@ -32,7 +32,7 @@ var paneKinds = map[string]paneKind{
 			title, loc := docPaneLabel(p, terms)
 			return "graph: " + title, loc
 		},
-		about: func(p paneAddr, _ Terms) string { return "graph of mark://" + p.World + p.Value },
+		about: func(p paneAddr, _ Terms) string { return "graph of " + domain.MarkURL(p.World, p.Value) },
 	},
 	paneTag: {
 		label: func(p paneAddr, _ Terms) (string, string) { return "#" + p.Value, p.World },

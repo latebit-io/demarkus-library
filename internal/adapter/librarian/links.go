@@ -63,7 +63,7 @@ func (t *linksTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Too
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "mark://%s%s\n", ref.World, ref.Path)
+	fmt.Fprintf(&b, "%s\n", domain.MarkURL(ref.World, ref.Path))
 	refs := append([]domain.Ref{ref}, outbound...)
 	returned(ctx, call.ID, append(refs, hood.In...))
 	if len(outbound) == 0 && len(hood.In) == 0 {
@@ -77,13 +77,13 @@ func (t *linksTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Too
 			b.WriteString("links to (read from the document):\n")
 		}
 		for _, r := range outbound {
-			fmt.Fprintf(&b, "  mark://%s%s\n", r.World, r.Path)
+			fmt.Fprintf(&b, "  %s\n", domain.MarkURL(r.World, r.Path))
 		}
 	}
 	if len(hood.In) > 0 {
 		b.WriteString("referenced by:\n")
 		for _, r := range hood.In {
-			fmt.Fprintf(&b, "  mark://%s%s\n", r.World, r.Path)
+			fmt.Fprintf(&b, "  %s\n", domain.MarkURL(r.World, r.Path))
 		}
 	}
 	return nibagent.ToolResult{Content: b.String()}

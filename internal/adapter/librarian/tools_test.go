@@ -349,8 +349,10 @@ func TestDocRef_ResolvesHowAModelWritesPaths(t *testing.T) {
 		{name: "full address beats the world", args: `{"path":"mark://latebit/plans/x.md","world":"root"}`, want: ref("latebit", "/plans/x.md"), wantOK: true},
 		{name: "section of an edition", args: `{"path":"mark://latebit/plans/x.md/v3#next-steps"}`, want: ref("latebit", "/plans/x.md/v3"), anchor: "next-steps", wantOK: true},
 		{name: "address without a path", args: `{"path":"mark://latebit"}`, want: ref("latebit", "/"), wantOK: true},
-		{name: "URL characters stay as written", args: `{"path":"/notes/100%?.md"}`, want: ref("root", "/notes/100%?.md"), wantOK: true},
-		{name: "escapes in an address stay as written", args: `{"path":"mark://latebit/my%20notes/100%.md"}`, want: ref("latebit", "/my%20notes/100%.md"), wantOK: true},
+		{name: "path copied from a document link", args: `{"path":"/my%20notes/a%23b.md#top"}`, want: ref("root", "/my notes/a#b.md"), anchor: "top", wantOK: true},
+		{name: "edition link with an escaped slash", args: `{"path":"%2Fops%2Fdeploy.md/v2"}`, want: ref("root", "/ops/deploy.md/v2"), wantOK: true},
+		{name: "escaped address", args: `{"path":"mark://latebit/my%20notes/100%25.md"}`, want: ref("latebit", "/my notes/100%.md"), wantOK: true},
+		{name: "never escaped stays as written", args: `{"path":"/notes/100%?.md"}`, want: ref("root", "/notes/100%?.md"), wantOK: true},
 		{name: "listing stays a listing", args: `{"path":"plans/"}`, want: ref("root", "/plans/"), wantOK: true},
 		{name: "web address", args: `{"path":"https://example.com/x.md"}`},
 		{name: "section alone", args: `{"path":"#next-steps"}`},
@@ -363,6 +365,40 @@ func TestDocRef_ResolvesHowAModelWritesPaths(t *testing.T) {
 			got, anchor, ok := docRef(tt.args, "root")
 			if got != tt.want || anchor != tt.anchor || ok != tt.wantOK {
 				t.Errorf("docRef(%s) = %+v, %q, %v; want %+v, %q, %v", tt.args, got, anchor, ok, tt.want, tt.anchor, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestTools_PrintPathsTheyTakeBack(t *testing.T) {
+	t.Parallel()
+
+	const name = "/my notes/a#b?100%.md"
+	doc := domain.Ref{World: "root", Path: name}
+	ports := newFakePorts()
+	ports.floor.Worlds[0].Docs = []domain.FloorDoc{{Path: name, Title: "T"}}
+	ports.entries = []domain.IndexEntry{{Title: "T", Path: name, World: "root"}}
+	ports.catalog.Hits = []domain.CatalogHit{{World: "root", Path: name, Title: "T"}}
+	ports.hood = domain.Neighborhood{Out: []domain.Ref{doc}, In: []domain.Ref{doc}}
+	ports.raw.Body = "# T\n\n" + strings.Repeat("x", outlineThreshold)
+	ports.worldMap = domain.WorldMap{
+		Clusters: []domain.WorldCluster{{Docs: []domain.FloorDoc{{Path: name, Title: "T"}}}},
+		Edges:    []domain.Edge{{From: doc, To: doc}},
+	}
+	l := newTestLibrarian(t, llmtest.NewScripted(), ports)
+	args := map[string]string{
+		"worlds": `{}`, "map": `{}`, "find": `{"query":"T"}`, "lookup": `{"query":"T"}`, "recent": `{}`,
+		"open":     `{"path":"` + domain.MarkURL("root", name) + `"}`,
+		"links":    `{"path":"` + domain.MarkURL("root", name) + `"}`,
+		"versions": `{"path":"` + domain.EscapePath(name) + `"}`,
+	}
+	for _, tool := range l.tools {
+		toolName := tool.Definition().Function.Name
+		t.Run(toolName, func(t *testing.T) {
+			t.Parallel()
+			res := tool.Execute(t.Context(), call(toolName, args[toolName]))
+			if res.IsError || !strings.Contains(res.Content, domain.EscapePath(name)) || strings.Contains(res.Content, name) {
+				t.Errorf("%s = %+v; want the path escaped wherever it is printed", toolName, res)
 			}
 		})
 	}

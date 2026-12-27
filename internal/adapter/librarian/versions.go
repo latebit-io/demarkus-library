@@ -56,8 +56,8 @@ func (t *versionsTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.
 	}
 	returned(ctx, call.ID, refs)
 	var b strings.Builder
-	fmt.Fprintf(&b, "mark://%s%s\n", ref.World, ref.Path)
+	fmt.Fprintf(&b, "%s\n", domain.MarkURL(ref.World, ref.Path))
 	b.WriteString(body)
-	fmt.Fprintf(&b, "\n\nopen %s/v<N> to read an edition\n", ref.Path)
+	fmt.Fprintf(&b, "\n\nopen %s/v<N> to read an edition\n", domain.EscapePath(ref.Path))
 	return nibagent.ToolResult{Content: b.String()}
 }

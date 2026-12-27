@@ -55,18 +55,9 @@ func (Parser) ParseGraphExport(body string) ([]domain.GraphNode, []domain.Edge) 
 // host, Path = "/..."). Non-mark URLs (external https links) return
 // ok=false. A bare host or trailing slash normalizes to path "/".
 func parseMarkRef(s string) (domain.Ref, bool) {
-	rest, ok := strings.CutPrefix(strings.TrimSpace(s), "mark://")
-	if !ok || rest == "" {
+	target, ok := domain.ResolveHref(strings.TrimSpace(s), "", "/")
+	if !ok || target.World == "" {
 		return domain.Ref{}, false
 	}
-	host, path, found := strings.Cut(rest, "/")
-	if host == "" {
-		return domain.Ref{}, false
-	}
-	if !found || path == "" {
-		path = "/"
-	} else {
-		path = "/" + path
-	}
-	return domain.Ref{World: strings.ToLower(host), Path: path}, true
+	return domain.Ref{World: strings.ToLower(target.World), Path: target.Path}, true
 }

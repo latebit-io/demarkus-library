@@ -60,7 +60,7 @@ type brandingVM struct {
 }
 
 // MarkURL is the branding folder's address, named on the desk's meta line.
-func (v *brandingVM) MarkURL() string { return markURL(v.World, "/.well-known/library/") }
+func (v *brandingVM) MarkURL() string { return domain.MarkURL(v.World, "/.well-known/library/") }
 
 // tokenField is one design-token input on the desk: the token an operator
 // may set without writing CSS, its stored value, and an example.

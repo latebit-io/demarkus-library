@@ -441,7 +441,7 @@ func (h *ReadingHandler) paneView(ctx context.Context, req *paneRequest) paneVM 
 	// overlay (reader=true) those become reader-persisting URLs.
 	vm.Content = template.HTML(paneBody(content, trailState, paneIndex, reader)) //nolint:gosec // sanitized in the markdown adapter; these passes only rewrite/wrap links, adding no unescaped content
 	if addr.Kind == paneDoc {
-		vm.MarkURL = markURL(addr.World, doc.Path) // the copy affordance (#94)
+		vm.MarkURL = domain.MarkURL(addr.World, doc.Path) // the copy affordance (#94)
 		vm.EscapeCopy = overlay != ""
 	}
 

@@ -79,9 +79,9 @@ func (v *editVM) DocURL() string {
 // a new document has only its world to name yet.
 func (v *editVM) MarkURL() string {
 	if v.Create {
-		return markURL(v.World, "/")
+		return domain.MarkURL(v.World, "/")
 	}
-	return markURL(v.World, v.Path)
+	return domain.MarkURL(v.World, v.Path)
 }
 
 // returnTrail parses the trail context carried through the edit flow (the

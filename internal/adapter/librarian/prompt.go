@@ -124,7 +124,7 @@ func sourcesNote(sources []domain.LibrarianSource) string {
 	}
 	urls := make([]string, 0, len(sources))
 	for _, src := range sources {
-		urls = append(urls, "mark://"+src.World+src.Path)
+		urls = append(urls, domain.MarkURL(src.World, src.Path))
 	}
 	return "\n\n(Opened for this answer: " + strings.Join(urls, ", ") + ")"
 }

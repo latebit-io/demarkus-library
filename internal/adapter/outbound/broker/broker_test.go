@@ -134,6 +134,10 @@ func TestVerbsAndArgs(t *testing.T) {
 			return g.Lookup(ctx, "soul", domain.LookupQuery{Scope: "/", Query: "hex"})
 		},
 			"mark_lookup", "mark://soul/"},
+		{"Fetch escapes the name", func(g *Gateway, ctx context.Context) (domain.RawDocument, error) {
+			return g.Fetch(ctx, "soul", "/my notes/a#b?100%.md")
+		},
+			"mark_fetch", "mark://soul/my%20notes/a%23b%3F100%25.md"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

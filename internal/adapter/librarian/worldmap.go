@@ -106,14 +106,14 @@ func (t *mapTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.ToolR
 		shown := cl.Docs[:min(len(cl.Docs), mapClusterDocs)]
 		refs = writeFloorDocs(&b, world, shown, refs)
 		if rest := len(cl.Docs) - len(shown); rest > 0 {
-			fmt.Fprintf(&b, "  +%d more under %s\n", rest, cl.ListPath)
+			fmt.Fprintf(&b, "  +%d more under %s\n", rest, domain.EscapePath(cl.ListPath))
 		}
 	}
 	if len(wm.Edges) > 0 {
 		b.WriteString("links among the mapped documents:\n")
 		for _, e := range wm.Edges[:min(len(wm.Edges), mapMaxEdges)] {
 			refs = append(refs, domain.Ref{World: world, Path: e.From.Path}, domain.Ref{World: world, Path: e.To.Path})
-			fmt.Fprintf(&b, "  %s -> %s\n", e.From.Path, e.To.Path)
+			fmt.Fprintf(&b, "  %s -> %s\n", domain.EscapePath(e.From.Path), domain.EscapePath(e.To.Path))
 		}
 		if rest := len(wm.Edges) - mapMaxEdges; rest > 0 {
 			fmt.Fprintf(&b, "  +%d more links\n", rest)

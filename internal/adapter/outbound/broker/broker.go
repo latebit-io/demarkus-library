@@ -26,7 +26,6 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -106,7 +105,7 @@ func (g *Gateway) Fetch(ctx context.Context, world, path string) (domain.RawDocu
 		Path:  path,
 		// verbose: servers before knowledge 0.56.0 hide every key but version
 		// and title without it; later ones ignore it. The margin shows them all.
-		Args: map[string]any{"url": markURL(world, path), "force": true, "verbose": true},
+		Args: map[string]any{"url": domain.MarkURL(world, path), "force": true, "verbose": true},
 	})
 }
 
@@ -116,7 +115,7 @@ func (g *Gateway) List(ctx context.Context, world, path string) (domain.RawDocum
 		Tool:  "mark_list",
 		World: world,
 		Path:  path,
-		Args:  map[string]any{"url": markURL(world, path)},
+		Args:  map[string]any{"url": domain.MarkURL(world, path)},
 	})
 }
 
@@ -126,7 +125,7 @@ func (g *Gateway) Versions(ctx context.Context, world, path string) (domain.RawD
 		Tool:  "mark_versions",
 		World: world,
 		Path:  path,
-		Args:  map[string]any{"url": markURL(world, path)},
+		Args:  map[string]any{"url": domain.MarkURL(world, path)},
 	})
 }
 
@@ -191,18 +190,17 @@ func (g *Gateway) Lookup(ctx context.Context, world string, q domain.LookupQuery
 		Tool:  "mark_lookup",
 		World: world,
 		Path:  q.Scope,
-		Args:  lookupArgs(markURL(world, q.Scope), q),
+		Args:  lookupArgs(domain.MarkURL(world, q.Scope), q),
 	})
 }
 
 // LookupAll queries the same scope across every world readable by the bearer.
 // A url that names no world asks for all of them.
 func (g *Gateway) LookupAll(ctx context.Context, q domain.LookupQuery) (domain.RawDocument, error) {
-	scope := url.URL{Path: q.Scope}
 	return g.read(ctx, toolRead{
 		Tool:               "mark_lookup",
 		Path:               q.Scope,
-		Args:               lookupArgs(scope.String(), q),
+		Args:               lookupArgs(domain.EscapePath(q.Scope), q),
 		AdditionalStatuses: []string{"partial"},
 	})
 }
@@ -251,7 +249,7 @@ func (g *Gateway) Publish(ctx context.Context, req domain.PublishRequest) (domai
 		onConflict = "fail"
 	}
 	args := map[string]any{
-		"url":              markURL(req.World, req.Path),
+		"url":              domain.MarkURL(req.World, req.Path),
 		"body":             req.Body,
 		"expected_version": req.ExpectedVersion,
 		"on_conflict":      onConflict,
@@ -332,7 +330,7 @@ func mergeCandidate(answer toolAnswer) (*domain.MergeCandidate, error) {
 // broker auto-resolves the current version (additive, low-conflict); metadata
 // is preserved. Returns the new version.
 func (g *Gateway) Append(ctx context.Context, world, path, body string) (int, error) {
-	text, err := g.call(ctx, "mark_append", map[string]any{"url": markURL(world, path), "body": body}, mapWriteError)
+	text, err := g.call(ctx, "mark_append", map[string]any{"url": domain.MarkURL(world, path), "body": body}, mapWriteError)
 	if err != nil {
 		return 0, err
 	}
@@ -432,12 +430,6 @@ func (g *Gateway) read(ctx context.Context, call toolRead) (domain.RawDocument, 
 // ErrAuthorizationRequired for it, older transport paths ErrUnauthorized.
 func isUnauthorized(err error) bool {
 	return errors.Is(err, transport.ErrAuthorizationRequired) || errors.Is(err, transport.ErrUnauthorized)
-}
-
-// markURL builds the mark://<world><path> tool argument. path always starts
-// with / on this port.
-func markURL(world, path string) string {
-	return "mark://" + world + path
 }
 
 // mapToolError translates the broker's isError text payloads (mcp_tools_read

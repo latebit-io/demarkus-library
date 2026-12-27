@@ -64,6 +64,37 @@ func TestResolveHref(t *testing.T) {
 	}
 }
 
+func TestMarkURL_ReadsBackAsTheSameDocument(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct{ name, path, want string }{
+		{"plain", "/plans/x.md", "mark://root/plans/x.md"},
+		{"listing", "/plans/", "mark://root/plans/"},
+		{"space and parentheses", "/my notes (1).md", "mark://root/my%20notes%20%281%29.md"},
+		{"URL characters", "/a#b?100%.md", "mark://root/a%23b%3F100%25.md"},
+		{"a name that looks escaped", "/a%20b.md", "mark://root/a%2520b.md"},
+		{"other scripts stay readable", "/café/日本.md", "mark://root/café/日本.md"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := MarkURL("root", tt.path)
+			if got != tt.want {
+				t.Errorf("MarkURL(%q) = %q; want %q", tt.path, got, tt.want)
+			}
+			if back, ok := ResolveHref(got, "other", "/"); !ok || back != (LinkTarget{World: "root", Path: tt.path}) {
+				t.Errorf("ResolveHref(%q) = %+v, %v; want %q in root", got, back, ok, tt.path)
+			}
+			if back := UnescapePath(EscapePath(tt.path)); back != tt.path {
+				t.Errorf("UnescapePath(EscapePath(%q)) = %q", tt.path, back)
+			}
+		})
+	}
+	if got := UnescapePath("/100%.md"); got != "/100%.md" {
+		t.Errorf("UnescapePath kept %q; want a path that was never escaped as written", got)
+	}
+}
+
 func TestIsHostShaped(t *testing.T) {
 	cases := []struct {
 		in   string

@@ -185,27 +185,30 @@ func (l *Librarian) Ask(ctx context.Context, ask domain.LibrarianAsk) (<-chan do
 		cancel(nil)
 		return nil, err
 	}
+	l.mu.Lock()
+	past, current := conv.exchanges, conv.run
+	l.mu.Unlock()
+	// Subscribed before the lookup: a reader who leaves during it must start
+	// the grace countdown.
+	events := current.subscribe(ctx)
 	worlds, err := l.cfg.Map.WorldNames(runCtx)
 	if err != nil {
 		// Best-effort: without the names the model still has the worlds tool.
 		l.cfg.Logger.Warn("librarian: world names", "conversation", conversationTag(ask.Conversation), "err", err)
 	}
 
-	l.mu.Lock()
-	msgs := transcript(conv.exchanges, l.cfg.HistoryExchanges, ask, worlds)
-	current := conv.run
-	l.mu.Unlock()
-
+	msgs := transcript(past, l.cfg.HistoryExchanges, ask, worlds)
 	if err := conv.agent.PromptWithMessages(withRun(runCtx, current), msgs); err != nil {
 		cancel(nil)
 		l.release(conv, current)
+		current.finish(false) // closes events: no translate will
 		if errors.Is(err, nibagent.ErrRunInProgress) {
 			return nil, domain.ErrLibrarianBusy
 		}
 		return nil, fmt.Errorf("librarian: prompt: %w", err)
 	}
 	go l.translate(conv, current)
-	return current.subscribe(ctx), nil
+	return events, nil
 }
 
 // Attach implements port.Librarian: subscribe to the conversation's run for

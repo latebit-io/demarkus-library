@@ -465,19 +465,27 @@ func (h heldWorlds) WorldNames(ctx context.Context) ([]string, error) {
 	return nil, ctx.Err()
 }
 
-func TestStop_ReachesAnAskBeforeItsAgentStarts(t *testing.T) {
-	t.Parallel()
-
-	provider := answers(1)
+// newHeldLibrarian parks every ask before its agent starts. What should end
+// the ask must do so inside the short time limit, or its test fails.
+func newHeldLibrarian(t *testing.T, provider llm.Provider) (*Librarian, heldWorlds) {
+	t.Helper()
 	ports := newFakePorts()
 	held := heldWorlds{fakePorts: ports, reading: make(chan struct{})}
 	l, err := New(Config{
 		Provider: provider, Reader: ports, Catalog: ports, Graph: ports, Map: held,
-		RunTimeout: 5 * time.Second, // a lost stop fails here instead of hanging
+		RunTimeout: 2 * time.Second, ReconnectGrace: 20 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	return l, held
+}
+
+func TestStop_ReachesAnAskBeforeItsAgentStarts(t *testing.T) {
+	t.Parallel()
+
+	provider := answers(1)
+	l, held := newHeldLibrarian(t, provider)
 	go func() {
 		<-held.reading
 		l.Stop("conv-1")
@@ -495,6 +503,28 @@ func TestStop_ReachesAnAskBeforeItsAgentStarts(t *testing.T) {
 	}
 	if err := l.Reset("conv-1"); err != nil {
 		t.Errorf("Reset after the stop = %v; want the slot free", err)
+	}
+}
+
+func TestAsk_LeavingBeforeItsAgentStartsAbandonsIt(t *testing.T) {
+	t.Parallel()
+
+	provider := answers(1)
+	l, held := newHeldLibrarian(t, provider)
+	ctx, leave := context.WithCancel(t.Context())
+	go func() {
+		<-held.reading
+		leave()
+	}()
+	if _, err := l.Ask(ctx, domain.LibrarianAsk{Conversation: "conv-1", Question: "left early"}); err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	eventually(t, "the abandoned exchange", func() bool { return len(l.History("conv-1")) == 1 })
+	if steps := l.History("conv-1")[0].Steps; len(steps) != 0 {
+		t.Errorf("steps = %+v; want the grace to end the run, not the time limit", steps)
+	}
+	if got := len(provider.Requests()); got != 0 {
+		t.Errorf("model asked %d times for a reader who left; want none", got)
 	}
 }
 

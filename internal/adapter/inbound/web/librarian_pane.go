@@ -359,7 +359,7 @@ func (h librarianPanes) trailContext(ctx context.Context, t trail, focus int) st
 				which = "The document open beside this conversation"
 			}
 			text := truncateRunes(neutralizeContextTags(htmlText(doc.HTML)), trailContextBudget)
-			fmt.Fprintf(&b, "\n%s (mark://%s%s — %q) as the reader sees it:\n\"\"\"\n%s\n\"\"\"\n", which, fa.World, fa.Value, neutralizeContextTags(doc.Title), text)
+			fmt.Fprintf(&b, "\n%s (%s — %q) as the reader sees it:\n\"\"\"\n%s\n\"\"\"\n", which, domain.MarkURL(fa.World, fa.Value), neutralizeContextTags(doc.Title), text)
 		}
 	}
 	b.WriteString("</reader-context>")
@@ -371,7 +371,7 @@ func (h librarianPanes) paneContextLabel(ctx context.Context, p paneAddr) string
 	if about := paneKinds[p.Kind].about; about != nil {
 		return about(p, h.identity.terms)
 	}
-	label := markURL(p.World, p.Value)
+	label := domain.MarkURL(p.World, p.Value)
 	if doc, err := h.reader.OpenCached(ctx, p.World, p.Value); err == nil && doc.Title != "" {
 		label += " — " + strconv.Quote(neutralizeContextTags(doc.Title))
 	}

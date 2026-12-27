@@ -50,6 +50,22 @@ func TestLookupParsesHits(t *testing.T) {
 			}},
 		},
 		{
+			name:     "a hash in the name is not a section",
+			query:    domain.CatalogQuery{World: "soul", Query: "sharp", Match: domain.MatchBody},
+			wantCall: "Lookup",
+			raw: domain.RawDocument{
+				Metadata: map[string]string{"match": "body"},
+				Body: "| Path | Importance | Title | Tags | Snippet |\n|---|---|---|---|---|\n" +
+					`| /c\#d\_notes.md#intro | 0.50 | Sharp | ops | see sharp |` + "\n" +
+					`| /e\#f.md | 0.50 | Flat | ops | see flat |` + "\n",
+			},
+			wantBody: true,
+			wantHits: []domain.CatalogHit{
+				{World: "soul", Path: "/c#d_notes.md", Anchor: "intro", Title: "Sharp", Tags: []string{"ops"}, Status: "draft", Importance: 0.5, Snippet: "see sharp"},
+				{World: "soul", Path: "/e#f.md", Title: "Flat", Tags: []string{"ops"}, Status: "draft", Importance: 0.5, Snippet: "see flat"},
+			},
+		},
+		{
 			name:     "universe rows carry their world and section",
 			query:    domain.CatalogQuery{Query: "deploy", Match: domain.MatchBody},
 			wantCall: "LookupAll",

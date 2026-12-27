@@ -387,6 +387,26 @@ func TestTrailContext_NeutralizesWrapperTags(t *testing.T) {
 	}
 }
 
+func TestAddressesShownToReaderAndModelAreEscaped(t *testing.T) {
+	t.Parallel()
+
+	const path = "/dir/a#b?100%.md"
+	const address = "mark://team/dir/a%23b%3F100%25.md"
+	svc := &fakeReading{doc: domain.Document{Title: "Plan", Path: path, HTML: "<p>x</p>"}}
+	tr := trail{Panes: []paneAddr{
+		{Kind: paneDoc, World: "team", Value: path}, {Kind: paneGraph, World: "team", Value: path}, {Kind: paneLibrarian},
+	}, Focus: 2, Reader: -1}
+
+	view := NewRoom(svc, "team", "/index.md").librarianPanes().trailContext(t.Context(), tr, 0)
+	if strings.Count(view, address) != 3 || strings.Contains(view, path) {
+		t.Errorf("reader context = %q; want both panes and the document named by %s", view, address)
+	}
+	page := get(readingApp(t, svc), "/t/team/d/dir/a%23b%3F100%25.md").Body.String()
+	if !strings.Contains(page, `data-copy="`+address+`"`) {
+		t.Errorf("the copy button does not carry %s", address)
+	}
+}
+
 func TestLibrarianPane_ExchangeShowsWorkAndSources(t *testing.T) {
 	t.Parallel()
 
