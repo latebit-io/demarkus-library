@@ -251,8 +251,12 @@ func (w *WorldBrands) Asset(ctx context.Context, world, file string) (worldAsset
 	return *asset, true
 }
 
-// Desk returns the world's stored branding as the desk's form fields.
+// Desk returns the world's stored branding as the desk's form fields, read
+// anew: a save writes them back whole, so stale ones would undo a publish.
 func (w *WorldBrands) Desk(ctx context.Context, world string) brandDesk {
+	w.mu.Lock()
+	w.expire(domain.WorldKey(world))
+	w.mu.Unlock()
 	brand := w.get(ctx, world)
 	desk := brandDesk{Name: brand.name, Tokens: brand.tokens, CSS: brand.rawCSS, Librarian: brand.librarian}
 	if brand.logo != nil {
@@ -288,6 +292,13 @@ func (w *WorldBrands) ApplyChange(change domain.Change) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	key := domain.WorldKey(change.World)
+	w.expire(key)
+	w.markChanged(key)
+}
+
+// expire makes the next request reload the world's brand, which stays as the
+// fallback of a failed load; w.mu is held.
+func (w *WorldBrands) expire(key string) {
 	for world := range w.byWorld {
 		if domain.WorldKey(world) != key {
 			continue
@@ -296,7 +307,6 @@ func (w *WorldBrands) ApplyChange(change domain.Change) {
 		brand.loaded = time.Time{}
 		w.byWorld[world] = brand
 	}
-	w.markChanged(key)
 }
 
 // get returns the world's brand, loading it when it expired. A page asks for
