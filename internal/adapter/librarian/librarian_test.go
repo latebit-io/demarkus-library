@@ -776,6 +776,68 @@ func TestAsk_KeepsThinkingFromTheReaderNotTheModel(t *testing.T) {
 	}
 }
 
+func TestAsk_ThinkingOnlyEndingKeepsWhatWasSaid(t *testing.T) {
+	t.Parallel()
+
+	saying := llmtest.ToolCalls(llmtest.Call("c1", "worlds", "{}"))
+	saying[0].Token = "Let me look."
+	thinkingFirst := llmtest.ToolCalls(llmtest.Call("c1", "worlds", "{}"))
+	thinkingFirst[0].Token = "<think>Hm.</think>Let me look."
+	reset := llm.StreamEvent{Done: true, Err: errors.New("connection reset")}
+	brokenOff := []llm.StreamEvent{{Token: "<think>Hm."}, reset}
+	tests := []struct {
+		name   string
+		script [][]llm.StreamEvent
+		want   string
+		hidden string
+	}{
+		{"complete", [][]llm.StreamEvent{saying, llmtest.Text("<think>Hm.</think>")}, "Let me look.", "thinking_bytes=18 "},
+		{"broken off", [][]llm.StreamEvent{saying, brokenOff}, "Let me look.", "thinking_bytes=10 "},
+		{"broken off before its first word", [][]llm.StreamEvent{thinkingFirst, {reset}}, "Let me look.", "thinking_bytes=18 "},
+		{"broken off before anything was said", [][]llm.StreamEvent{brokenOff}, "", "thinking_bytes=10 "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var logs strings.Builder
+			var mu sync.Mutex
+			ports := newFakePorts()
+			l, err := New(Config{
+				Provider: llmtest.NewScripted(tt.script...), Reader: ports, Catalog: ports, Graph: ports, Map: ports,
+				Logger: slog.New(slog.NewTextHandler(&lockedWriter{mu: &mu, w: &logs}, nil)),
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+
+			var live string
+			for _, ev := range collect(t, mustAsk(t, l, "conv-1", "hello")) {
+				if ev.Kind == domain.LibrarianAnswer {
+					live = ev.Text
+				}
+			}
+			if hist := l.History("conv-1"); live != tt.want || len(hist) != 1 || hist[0].Answer != tt.want {
+				t.Errorf("live answer = %q, History = %+v; want both %q", live, hist, tt.want)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !strings.Contains(logs.String(), tt.hidden) {
+				t.Errorf("usage line = %q; want %q", logs.String(), tt.hidden)
+			}
+		})
+	}
+}
+
+func TestCompleteMessage_CountsThinkingThatNeverStreamed(t *testing.T) {
+	t.Parallel()
+
+	r := newRun("ask-1", "q", time.Now(), time.Minute)
+	r.completeMessage("<think>Hm.</think>")
+	if r.hidden != 18 || len(r.log) != 0 {
+		t.Errorf("hidden = %d, log = %+v; want 18 bytes counted and nothing logged", r.hidden, r.log)
+	}
+}
+
 // lockedWriter serializes log writes the test reads concurrently.
 type lockedWriter struct {
 	mu *sync.Mutex

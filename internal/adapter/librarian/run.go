@@ -26,7 +26,11 @@ type run struct {
 	started  time.Time
 	grace    time.Duration
 	cancel   context.CancelCauseFunc // ends the run; set before the run is published
-	hidden   int                     // bytes of thinking kept from the reader; the translator's alone
+
+	// The translator's alone: the latest message settled, as the model wrote
+	// it, and the bytes of thinking kept from the reader so far.
+	settled string
+	hidden  int
 
 	mu      sync.Mutex
 	steps   []domain.LibrarianStep
@@ -158,10 +162,13 @@ func (r *run) completeMessage(content string) {
 	answer := answerText(content)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.hidden += len(content) - len(answer)
+	if content != "" {
+		r.settled = content
+	}
 	if answer == "" && r.message.Len() == 0 {
 		return // nothing streamed, nothing to settle
 	}
-	r.hidden += len(content) - len(answer)
 	if answer != "" {
 		r.log = append(r.log, domain.LibrarianEvent{Kind: domain.LibrarianAnswer, Text: answer})
 	}
@@ -319,14 +326,15 @@ func (l *Librarian) translate(conv *conversation, current *run) {
 		case nibevent.Error:
 			current.publish(domain.LibrarianEvent{Kind: domain.LibrarianError, Text: e.Err})
 		case nibevent.AgentEnd:
-			// FinalText is the answer, or what had streamed of it when the
-			// run broke off; cloned so it does not pin nib's builder.
-			answer := strings.Clone(answerText(e.FinalText))
-			// A turn that broke off got no MessageEnd: settle its text here,
-			// or subscriptions keep only the droppable tokens of it.
-			if answer != current.lastAnswer() {
+			// FinalText is the latest message with text. One that broke off
+			// got no MessageEnd: settle it here, or subscriptions keep only
+			// the droppable tokens of it.
+			if e.FinalText != current.settled {
 				current.completeMessage(e.FinalText)
 			}
+			// What the reader was last shown, so a reload shows the same;
+			// cloned so it does not pin nib's builder.
+			answer := strings.Clone(current.lastAnswer())
 			outcome, note := endOutcome(e)
 			if note != "" {
 				current.notice(note)
