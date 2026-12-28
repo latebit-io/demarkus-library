@@ -683,10 +683,9 @@ func TestAsk_LogsUsageWithoutTheSessionKey(t *testing.T) {
 	var mu sync.Mutex
 	ports := newFakePorts()
 	ports.worldsErr = errors.New("broker down") // logged, never fatal to the ask
-	provider := llmtest.NewScripted(
-		llmtest.ToolCalls(llmtest.Call("c1", "open", `{}`), llmtest.Call("c2", "open", `{"path":"/ops/deploy.md"}`)),
-		llmtest.Text("Here."),
-	)
+	calls := llmtest.ToolCalls(llmtest.Call("c1", "open", `{}`), llmtest.Call("c2", "open", `{"path":"/ops/deploy.md"}`))
+	calls[0].Token = "<think>Hm.</think>"
+	provider := llmtest.NewScripted(calls, llmtest.Text("<think>Hm.</think>Here."))
 	l, err := New(Config{
 		Provider: provider, Reader: ports, Catalog: ports, Graph: ports, Map: ports,
 		Logger: slog.New(slog.NewTextHandler(&lockedWriter{mu: &mu, w: &logs}, nil)),
@@ -699,7 +698,7 @@ func TestAsk_LogsUsageWithoutTheSessionKey(t *testing.T) {
 	mu.Lock()
 	line := logs.String()
 	mu.Unlock()
-	if !strings.Contains(line, `msg="librarian ask"`) || !strings.Contains(line, "outcome=answered") || !strings.Contains(line, "turns=2 tool_calls=2 failed_calls=1") {
+	if !strings.Contains(line, `msg="librarian ask"`) || !strings.Contains(line, "outcome=answered") || !strings.Contains(line, "turns=2 tool_calls=2 failed_calls=1 thinking_bytes=36") {
 		t.Errorf("usage line = %q", line)
 	}
 	if !strings.Contains(line, "broker down") {
@@ -707,6 +706,73 @@ func TestAsk_LogsUsageWithoutTheSessionKey(t *testing.T) {
 	}
 	if strings.Contains(line, "secret-session-cookie") {
 		t.Errorf("session key logged: %q", line)
+	}
+}
+
+func TestAnswerText_DropsLeadingThinking(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct{ name, message, want string }{
+		{"plain answer", "Here it is.", "Here it is."},
+		{"thinking in front", "<think>\nLet me see.\n</think>\n\nHere it is.", "Here it is."},
+		{"blank before the block", "\n <think>Let me see.</think> Here it is.", "Here it is."},
+		{"thinking alone", "<think>Let me see.</think>\n", ""},
+		{"tag still arriving", "<thi", ""},
+		{"closing tag still arriving", "<think>Let me see.</thi", ""},
+		{"another tag", "<this> is markup", "<this> is markup"},
+		{"tags the answer is about", "Models write <think>x</think> first.", "Models write <think>x</think> first."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := answerText(tt.message); got != tt.want {
+				t.Errorf("answerText(%q) = %q; want %q", tt.message, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSubscribe_StreamsTheAnswerWithoutThinking(t *testing.T) {
+	t.Parallel()
+
+	r := newRun("ask-1", "q", time.Now(), time.Minute)
+	ch := r.subscribe(t.Context())
+	for _, token := range []string{"<thi", "nk>Let me", " see.</th", "ink>\n\nHere ", "it is."} {
+		r.publish(domain.LibrarianEvent{Kind: domain.LibrarianToken, Text: token})
+	}
+	r.finish(false)
+
+	var live strings.Builder
+	for _, ev := range collect(t, ch) {
+		live.WriteString(ev.Text)
+	}
+	if live.String() != "Here it is." {
+		t.Errorf("live text = %q; want the answer alone", live.String())
+	}
+}
+
+func TestAsk_KeepsThinkingFromTheReaderNotTheModel(t *testing.T) {
+	t.Parallel()
+
+	const planning = "<think>I should open it.</think>"
+	searching := llmtest.ToolCalls(llmtest.Call("c1", "open", `{"path":"/ops/deploy.md"}`))
+	searching[0].Token = planning
+	provider := llmtest.NewScripted(
+		searching,
+		llmtest.Text("<think>I have enough.</think>\n\n", "Here it is."),
+	)
+	l := newTestLibrarian(t, provider, newFakePorts())
+
+	for _, ev := range collect(t, mustAsk(t, l, "conv-1", "where is it?")) {
+		if strings.Contains(ev.Text, "think>") || ev.Kind == domain.LibrarianAnswer && ev.Text != "Here it is." {
+			t.Errorf("event = %+v; want no thinking shown", ev)
+		}
+	}
+	if hist := l.History("conv-1"); len(hist) != 1 || hist[0].Answer != "Here it is." {
+		t.Errorf("History = %+v; want the answer alone", hist)
+	}
+	if own := provider.Requests()[1].Messages[2]; own.Role != "assistant" || own.Content != planning {
+		t.Errorf("model's own turn = %+v; want its thinking back while it works", own)
 	}
 }
 
