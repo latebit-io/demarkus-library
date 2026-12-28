@@ -97,6 +97,7 @@ func TestParseMarkRef(t *testing.T) {
 		"mark://h:6309/":       {World: "h:6309", Path: "/"},
 		"mark://h:6309":        {World: "h:6309", Path: "/"},
 		"mark://Host/X.md":     {World: "host", Path: "/X.md"}, // host lowercased, path kept
+		"mark://h/a%20%23b.md": {World: "h", Path: "/a #b.md"}, // node URLs are escaped, refs are not
 	}
 	for in, want := range cases {
 		if got, ok := parseMarkRef(in); !ok || got != want {

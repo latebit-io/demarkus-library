@@ -2,7 +2,6 @@ package librarian
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -44,7 +43,7 @@ func (t *versionsTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.
 	}
 	ref, _, ok := docRef(call.Function.Arguments, t.defaultWorld)
 	if !ok {
-		return errResult(errors.New("versions: path is required"))
+		return errResult(fmt.Errorf("versions: %w", errNoDocument))
 	}
 	raw, err := t.catalog.Versions(ctx, ref.World, ref.Path)
 	if err != nil {
@@ -57,8 +56,8 @@ func (t *versionsTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.
 	}
 	returned(ctx, call.ID, refs)
 	var b strings.Builder
-	fmt.Fprintf(&b, "mark://%s%s\n", ref.World, ref.Path)
+	fmt.Fprintf(&b, "%s\n", domain.MarkURL(ref.World, ref.Path))
 	b.WriteString(body)
-	fmt.Fprintf(&b, "\n\nopen %s/v<N> to read an edition\n", ref.Path)
+	fmt.Fprintf(&b, "\n\nopen %s/v<N> to read an edition\n", domain.EscapePath(ref.Path))
 	return nibagent.ToolResult{Content: b.String()}
 }

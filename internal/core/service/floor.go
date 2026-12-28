@@ -178,8 +178,13 @@ func parseCatalogRows(body, fallbackWorld string, qualifiedOnly bool, limit int)
 			if qualifiedOnly {
 				continue
 			}
-			// Body-match rows name the matching section after the path.
-			path, anchor, _ = strings.Cut(path, "#")
+			// Body-match rows name the matching section after the path. A # in
+			// the path itself is escaped, so split before unescaping.
+			location := splitUnescaped(cells[0], '#')
+			path = unescapeMD(strings.TrimSpace(location[0]))
+			if len(location) > 1 {
+				anchor = unescapeMD(strings.TrimSpace(location[1]))
+			}
 		} else {
 			u, err := url.Parse(path)
 			if err != nil || u.Scheme != "mark" || u.Host == "" || u.User != nil ||
@@ -218,15 +223,20 @@ func splitCatalogRow(line string) []string {
 	line = strings.TrimSpace(line)
 	line = strings.TrimPrefix(line, "|")
 	line = strings.TrimSuffix(line, "|")
-	var cells []string
+	return splitUnescaped(line, '|')
+}
+
+// splitUnescaped splits s at each sep that no backslash escapes.
+func splitUnescaped(s string, sep byte) []string {
+	var parts []string
 	start, backslashes := 0, 0
-	for i := range len(line) {
-		switch line[i] {
+	for i := range len(s) {
+		switch s[i] {
 		case '\\':
 			backslashes++
-		case '|':
+		case sep:
 			if backslashes%2 == 0 {
-				cells = append(cells, line[start:i])
+				parts = append(parts, s[start:i])
 				start = i + 1
 			}
 			backslashes = 0
@@ -234,7 +244,7 @@ func splitCatalogRow(line string) []string {
 			backslashes = 0
 		}
 	}
-	return append(cells, line[start:])
+	return append(parts, s[start:])
 }
 
 func parseLookupFailureWorlds(body string) []string {

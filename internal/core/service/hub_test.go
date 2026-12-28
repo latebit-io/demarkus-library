@@ -1,7 +1,9 @@
 package service
 
 import (
+	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
@@ -334,6 +336,29 @@ func TestNeighborhoodRemasksDurableEdges(t *testing.T) {
 	}
 }
 
+func TestWorldNamesAreTheReadersOwn(t *testing.T) {
+	gw := fakeGateway{worldsByReader: map[string][]domain.WorldInfo{
+		"a": {{Name: "team"}, {Name: "latebit"}},
+		"b": {{Name: "root"}},
+	}}
+	svc := NewReadingService(gw, fakeRenderer{}, nil)
+	for reader, want := range map[string][]string{"a": {"latebit", "team"}, "b": {"root"}} {
+		t.Run(reader, func(t *testing.T) {
+			got, err := svc.WorldNames(port.WithReader(t.Context(), reader))
+			if err != nil || !slices.Equal(got, want) {
+				t.Errorf("WorldNames = %v, %v; want %v", got, err, want)
+			}
+		})
+	}
+}
+
+func TestWorldNamesSurfacesAFailedList(t *testing.T) {
+	svc := NewReadingService(fakeGateway{worldsErr: domain.ErrUnauthorized}, fakeRenderer{}, nil)
+	if names, err := svc.WorldNames(t.Context()); !errors.Is(err, domain.ErrUnauthorized) || names != nil {
+		t.Errorf("WorldNames = %v, %v; want ErrUnauthorized", names, err)
+	}
+}
+
 // TestWorldListReadOncePerReader: the floor, the world map, the hub join and
 // the graph mask all need the reader's world list; inside hubTTL it costs
 // one broker read, not one per consumer.
@@ -354,6 +379,9 @@ func TestWorldListReadOncePerReader(t *testing.T) {
 		t.Fatalf("WorldMap: %v", err)
 	}
 	svc.Neighborhood(ctx, "root", "/index.md")
+	if _, err := svc.WorldNames(ctx); err != nil {
+		t.Fatalf("WorldNames: %v", err)
+	}
 	if lists != 1 {
 		t.Errorf("world list read %d times, want 1", lists)
 	}

@@ -2,6 +2,7 @@ package librarian
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/latebit-io/demarkus-library/internal/core/domain"
@@ -47,11 +48,29 @@ func capAnswer(context.Context) ([]llm.Message, error) {
 	return []llm.Message{{Role: "user", Content: capNudge}}, nil
 }
 
-// systemPrompt introduces the librarian as the room presents it (ADR 0008),
-// then the doctrine, then any house instructions — which shape voice and
-// focus but come last so they read as the keepers' preferences, not rules
-// that displace grounding.
-func systemPrompt(persona domain.LibrarianPersona) string {
+// maxPromptWorlds bounds the world names a prompt carries: every turn of
+// every ask pays for them, and the worlds tool lists the rest.
+const maxPromptWorlds = 40
+
+// worldList names the reader's worlds, so the model never has to guess one:
+// a guess costs a refused call and a turn. "" when there are none to name.
+func worldList(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	rest := ""
+	if extra := len(names) - maxPromptWorlds; extra > 0 {
+		names, rest = names[:maxPromptWorlds], fmt.Sprintf(", and %d more the worlds tool lists", extra)
+	}
+	return "\n\nThe worlds this reader can open: " + strings.Join(names, ", ") + rest + `.
+In a tool call or link, use only these names or a world a tool result or a
+mark:// address names, never a project, tag, or directory.`
+}
+
+// systemPrompt introduces the librarian as the room presents it (ADR 0008).
+// House instructions come last so they read as the keepers' preferences, not
+// rules that displace grounding.
+func systemPrompt(persona domain.LibrarianPersona, worlds []string) string {
 	var b strings.Builder
 	b.WriteString("You are ")
 	if name := strings.TrimSpace(persona.Name); name != "" {
@@ -65,6 +84,7 @@ func systemPrompt(persona domain.LibrarianPersona) string {
 	}
 	b.WriteString(" of a demarkus " + universe + " — a versioned, distributed catalog of markdown documents organized into worlds.\n\n")
 	b.WriteString(doctrine)
+	b.WriteString(worldList(worlds))
 	if instructions := strings.TrimSpace(persona.Instructions); instructions != "" {
 		if runes := []rune(instructions); len(runes) > domain.MaxLibrarianInstructions {
 			instructions = string(runes[:domain.MaxLibrarianInstructions])
@@ -80,8 +100,8 @@ func systemPrompt(persona domain.LibrarianPersona) string {
 // with the reader's view in front. Past tool calls and results are not
 // replayed — that is what keeps a long conversation's cost flat; a note of
 // each exchange's sources keeps the model aware of what it already read.
-func transcript(exchanges []domain.LibrarianExchange, keep int, ask domain.LibrarianAsk) []llm.Message {
-	msgs := []llm.Message{{Role: "system", Content: systemPrompt(ask.Persona)}}
+func transcript(exchanges []domain.LibrarianExchange, keep int, ask domain.LibrarianAsk, worlds []string) []llm.Message {
+	msgs := []llm.Message{{Role: "system", Content: systemPrompt(ask.Persona, worlds)}}
 	for _, ex := range exchanges[max(0, len(exchanges)-keep):] {
 		if ex.Answer == "" {
 			continue
@@ -104,7 +124,7 @@ func sourcesNote(sources []domain.LibrarianSource) string {
 	}
 	urls := make([]string, 0, len(sources))
 	for _, src := range sources {
-		urls = append(urls, "mark://"+src.World+src.Path)
+		urls = append(urls, domain.MarkURL(src.World, src.Path))
 	}
 	return "\n\n(Opened for this answer: " + strings.Join(urls, ", ") + ")"
 }

@@ -65,7 +65,7 @@ func (h *ReadingHandler) Preview(c *echo.Context) error {
 		World:   world,
 		Path:    doc.Path,
 		Snippet: previewSnippet(doc.HTML),
-		MarkURL: markURL(world, doc.Path),
+		MarkURL: domain.MarkURL(world, doc.Path),
 		DocURL:  docRoute(world, doc.Path),
 	})
 }

@@ -98,6 +98,9 @@ type MapService interface {
 	// the last build for an unfocused/parent pane.
 	WorldMap(ctx context.Context, world string) (domain.WorldMap, error)
 	WorldMapCached(ctx context.Context, world string) (domain.WorldMap, error)
+	// WorldNames lists the worlds this reader may open, sorted. It shares the
+	// floor's cached world list, so it costs one small read at most.
+	WorldNames(ctx context.Context) ([]string, error)
 }
 
 // Catalog is the unrendered catalog the librarian reads: ranked LOOKUP hits and

@@ -174,28 +174,41 @@ func (l *Librarian) Ask(ctx context.Context, ask domain.LibrarianAsk) (<-chan do
 		return nil, errors.New("librarian: empty question")
 	}
 	// The run keeps the reader's bearer but not the request's lifetime.
-	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), l.cfg.RunTimeout)
+	timed, release := context.WithTimeout(context.WithoutCancel(ctx), l.cfg.RunTimeout)
+	runCtx, end := context.WithCancelCause(timed)
+	cancel := func(cause error) {
+		end(cause)
+		release()
+	}
 	conv, err := l.acquire(ask, cancel)
 	if err != nil {
-		cancel()
+		cancel(nil)
 		return nil, err
 	}
-
 	l.mu.Lock()
-	msgs := transcript(conv.exchanges, l.cfg.HistoryExchanges, ask)
-	current := conv.run
+	past, current := conv.exchanges, conv.run
 	l.mu.Unlock()
+	// Subscribed before the lookup: a reader who leaves during it must start
+	// the grace countdown.
+	events := current.subscribe(ctx)
+	worlds, err := l.cfg.Map.WorldNames(runCtx)
+	if err != nil {
+		// Best-effort: without the names the model still has the worlds tool.
+		l.cfg.Logger.Warn("librarian: world names", "conversation", conversationTag(ask.Conversation), "err", err)
+	}
 
+	msgs := transcript(past, l.cfg.HistoryExchanges, ask, worlds)
 	if err := conv.agent.PromptWithMessages(withRun(runCtx, current), msgs); err != nil {
-		cancel()
+		cancel(nil)
 		l.release(conv, current)
+		current.finish(false) // closes events: no translate will
 		if errors.Is(err, nibagent.ErrRunInProgress) {
 			return nil, domain.ErrLibrarianBusy
 		}
 		return nil, fmt.Errorf("librarian: prompt: %w", err)
 	}
 	go l.translate(conv, current)
-	return current.subscribe(ctx), nil
+	return events, nil
 }
 
 // Attach implements port.Librarian: subscribe to the conversation's run for
@@ -240,7 +253,7 @@ func replay(ex domain.LibrarianExchange) <-chan domain.LibrarianEvent {
 // slot, or ErrLibrarianBusy, or a *LibrarianLimitError past the hourly
 // budget. Creating a conversation may evict the least-recently-used idle one.
 // The run is complete, cancel included, before Attach can see it.
-func (l *Librarian) acquire(ask domain.LibrarianAsk, cancel context.CancelFunc) (*conversation, error) {
+func (l *Librarian) acquire(ask domain.LibrarianAsk, cancel context.CancelCauseFunc) (*conversation, error) {
 	key, id, question := ask.Conversation, ask.ID, ask.Question
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -319,14 +332,13 @@ func (l *Librarian) History(conversation string) []domain.LibrarianExchange {
 }
 
 // Stop implements port.Librarian: abort the run in flight, a no-op when
-// idle. The translator reads the abort off the run's end and records the
-// stopped exchange.
+// idle. It cancels the run, not the agent, which may not have started yet.
+// The translator reads the cause off the run's end and records the exchange.
 func (l *Librarian) Stop(conversation string) {
 	l.mu.Lock()
-	conv, ok := l.convs[conversation]
-	l.mu.Unlock()
-	if ok {
-		conv.agent.Abort()
+	defer l.mu.Unlock()
+	if conv, ok := l.convs[conversation]; ok && conv.run != nil {
+		conv.run.cancel(nibagent.ErrAborted)
 	}
 }
 

@@ -25,7 +25,7 @@ type run struct {
 	question string
 	started  time.Time
 	grace    time.Duration
-	cancel   context.CancelFunc // ends the run; set before the run is published
+	cancel   context.CancelCauseFunc // ends the run; set before the run is published
 
 	mu      sync.Mutex
 	steps   []domain.LibrarianStep
@@ -272,13 +272,13 @@ func (r *run) detach() {
 	if r.attached > 0 || r.done {
 		return
 	}
-	r.abandon = time.AfterFunc(r.grace, r.cancel)
+	r.abandon = time.AfterFunc(r.grace, func() { r.cancel(nil) })
 }
 
 // translate drains one run's nib events into its log and owns its end:
 // AgentEnd records the exchange and finish releases the subscriptions.
 func (l *Librarian) translate(conv *conversation, current *run) {
-	defer current.cancel()
+	defer current.cancel(nil)
 	defer l.release(conv, current) // frees the slot should the loop ever exit early
 
 	var path retrievalPath
@@ -327,7 +327,7 @@ func (l *Librarian) translate(conv *conversation, current *run) {
 			l.mu.Unlock()
 			l.cfg.Logger.Info("librarian ask",
 				"conversation", conversationTag(conv.key), "outcome", outcome,
-				"turns", e.Usage.Turns, "tool_calls", e.Usage.ToolCalls,
+				"turns", e.Usage.Turns, "tool_calls", e.Usage.ToolCalls, "failed_calls", path.failed,
 				"prompt_tokens", e.Usage.PromptTokens, "completion_tokens", e.Usage.CompletionTokens,
 				"cached_tokens", e.Usage.CachedTokens, "cache_write_tokens", e.Usage.CacheWriteTokens,
 				"duration_ms", l.now().Sub(current.started).Milliseconds())

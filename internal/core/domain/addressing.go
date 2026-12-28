@@ -107,6 +107,27 @@ func ResolveHref(href, world, basePath string) (LinkTarget, bool) {
 	return LinkTarget{World: targetWorld, Path: worldPath, Fragment: u.Fragment}, true
 }
 
+// pathEscaper escapes what a URL or a markdown link would misread and no
+// more, so names in other scripts stay readable in an address.
+var pathEscaper = strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23", " ", "%20", "(", "%28", ")", "%29")
+
+// EscapePath writes a path into an address or a link, the only places a path
+// is escaped.
+func EscapePath(docPath string) string { return pathEscaper.Replace(docPath) }
+
+// UnescapePath reads a path back from an address or a link. A % that starts no
+// escape means it was never escaped, so the path stays as written.
+func UnescapePath(docPath string) string {
+	if plain, err := url.PathUnescape(docPath); err == nil {
+		return plain
+	}
+	return docPath
+}
+
+// MarkURL is a document's address: what the broker's tools take, the pane
+// head copies, and the librarian cites. ResolveHref reads it back.
+func MarkURL(world, docPath string) string { return "mark://" + world + EscapePath(docPath) }
+
 // DefaultHostPort is the demarkus protocol's default QUIC port (protocol.DefaultPort).
 // A mark:// URL may omit it, so mark://soul.demarkus.io and the world named
 // soul.demarkus.io:6309 name the same host.

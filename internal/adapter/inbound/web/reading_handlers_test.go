@@ -197,6 +197,8 @@ func (f *fakeReading) WorldMapCached(_ context.Context, _ string) (domain.WorldM
 	return f.worldMap, f.worldMapErr
 }
 
+func (f *fakeReading) WorldNames(context.Context) ([]string, error) { return nil, nil }
+
 func (f *fakeReading) EditDraft(_ context.Context, _, path string) (domain.EditDraft, error) {
 	f.called = "EditDraft"
 	f.calls = append(f.calls, "EditDraft "+path)

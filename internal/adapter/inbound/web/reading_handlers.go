@@ -297,7 +297,7 @@ func (h *ReadingHandler) present(c *echo.Context, doc domain.Document, err error
 		vm.IsDoc = true
 		vm.Status = doc.Status
 		vm.catalogRecord = recordFor(opts.world, doc)
-		vm.MarkURL = markURL(opts.world, doc.Path)
+		vm.MarkURL = domain.MarkURL(opts.world, doc.Path)
 		vm.EscapeCopy = true
 		// The single-doc permalink view is not a trail, so its backlinks and
 		// graph affordance point at /w/ permalinks rather than trail URLs.

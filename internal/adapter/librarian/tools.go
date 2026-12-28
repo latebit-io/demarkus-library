@@ -64,19 +64,29 @@ func (l *Librarian) describe(name, args string) domain.LibrarianStep {
 // docArgs are the arguments every document-addressed tool takes.
 type docArgs struct{ Path, World string }
 
-// docRef decodes a document-addressed call into the document it touches,
-// anchor stripped; ok is false when the path is missing or malformed.
+// errNoDocument tells the model how to address a document; docRef's callers
+// name their tool in front.
+var errNoDocument = errors.New("path must name a document, like /plans/x.md or mark://<world>/plans/x.md")
+
+// docRef decodes a document-addressed call into the document it touches and
+// its anchor. Models drop leading slashes and copy escaped paths and addresses
+// from tool results and links.
 func docRef(args, defaultWorld string) (domain.Ref, string, bool) {
 	var in docArgs
-	if decodeArgs(args, &in) != nil || strings.TrimSpace(in.Path) == "" {
+	if decodeArgs(args, &in) != nil {
 		return domain.Ref{}, "", false
 	}
 	world := in.World
+	docPath, anchor, _ := strings.Cut(strings.TrimSpace(in.Path), "#")
+	if address, ok := strings.CutPrefix(docPath, "mark://"); ok {
+		world, docPath, _ = strings.Cut(address, "/")
+	} else if docPath == "" || strings.Contains(docPath, "://") {
+		return domain.Ref{}, "", false
+	}
 	if world == "" {
 		world = defaultWorld
 	}
-	docPath, anchor, _ := strings.Cut(in.Path, "#")
-	return domain.Ref{World: world, Path: docPath}, anchor, true
+	return domain.Ref{World: world, Path: "/" + strings.TrimPrefix(domain.UnescapePath(docPath), "/")}, anchor, true
 }
 
 // errResult wraps err as a tool failure the model can read and react to.
@@ -100,7 +110,7 @@ type worldsTool struct{ maps port.MapService }
 func (t *worldsTool) Definition() llm.ToolDef {
 	return llm.ToolDef{Type: "function", Function: llm.FunctionDef{
 		Name:        "worlds",
-		Description: "List the universe's worlds and each world's most important documents. Call this first to orient before searching.",
+		Description: "List the universe's worlds and each world's most important documents, to browse or to see which world covers a subject.",
 		Parameters:  llm.FunctionParams{Type: "object"},
 	}}
 }
@@ -140,7 +150,7 @@ func (t *worldsTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.To
 func writeFloorDocs(b *strings.Builder, world string, docs []domain.FloorDoc, refs []domain.Ref) []domain.Ref {
 	for _, d := range docs {
 		refs = append(refs, domain.Ref{World: world, Path: d.Path})
-		fmt.Fprintf(b, "  %s — %s", d.Path, d.Title)
+		fmt.Fprintf(b, "  %s — %s", domain.EscapePath(d.Path), d.Title)
 		if d.Status != "" {
 			fmt.Fprintf(b, " [%s]", d.Status)
 		}
@@ -206,7 +216,7 @@ func (t *findTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Tool
 			break
 		}
 		refs = append(refs, domain.Ref{World: e.World, Path: e.Path})
-		fmt.Fprintf(&b, "mark://%s%s — %s", e.World, e.Path, e.Title)
+		fmt.Fprintf(&b, "%s — %s", domain.MarkURL(e.World, e.Path), e.Title)
 		if e.Status != "" {
 			fmt.Fprintf(&b, " [%s]", e.Status)
 		}
@@ -263,7 +273,7 @@ func (t *openTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Tool
 	}
 	ref, anchor, ok := docRef(call.Function.Arguments, t.defaultWorld)
 	if !ok {
-		return errResult(errors.New("open: path is required"))
+		return errResult(fmt.Errorf("open: %w", errNoDocument))
 	}
 	world, docPath := ref.World, ref.Path
 	raw, err := t.reader.Raw(ctx, world, docPath)
@@ -272,7 +282,7 @@ func (t *openTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Tool
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "mark://%s%s\n", world, docPath)
+	fmt.Fprintf(&b, "%s\n", domain.MarkURL(world, docPath))
 	keys := make([]string, 0, len(raw.Metadata))
 	for k := range raw.Metadata {
 		keys = append(keys, k)
@@ -293,7 +303,7 @@ func (t *openTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Tool
 			if available == "" {
 				available = "(document has no headings)"
 			}
-			return errResult(fmt.Errorf("open: section #%s not found in mark://%s%s; available anchors: %s", anchor, world, docPath, available))
+			return errResult(fmt.Errorf("open: section #%s not found in %s; available anchors: %s", anchor, domain.MarkURL(world, docPath), available))
 		}
 		fmt.Fprintf(&b, "section: #%s\n", anchor)
 		body = section
@@ -317,7 +327,7 @@ func (t *openTool) Execute(ctx context.Context, call llm.ToolCall) nibagent.Tool
 		// heading-heavy outline can never lose the navigation footer to
 		// the generic cut below — that would recreate the dead end this
 		// mode exists to remove.
-		footer := fmt.Sprintf("\nopen %s#<anchor> for a section; force for the full body\n", docPath)
+		footer := fmt.Sprintf("\nopen %s#<anchor> for a section; force for the full body\n", domain.EscapePath(docPath))
 		outline := o.String()
 		if cut, dropped := truncateRuneSafe(outline, maxOpenBytes-len(footer)-64); dropped > 0 {
 			outline = cut + fmt.Sprintf("\n\n[outline truncated — %d more bytes]", dropped)

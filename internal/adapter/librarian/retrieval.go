@@ -38,6 +38,7 @@ type retrievalPath struct {
 	starts  map[string]int
 	prior   map[domain.Ref]int
 	pending map[domain.Ref]int
+	failed  int // calls that returned an error, for the usage line
 }
 
 func (p *retrievalPath) nextRound() {
@@ -68,6 +69,7 @@ func (p *retrievalPath) end(r *run, e nibevent.ToolEnd) {
 	at := p.starts[e.CallID]
 	refs := r.takeResults(e.CallID)
 	if e.IsError {
+		p.failed++
 		r.trace(domain.LibrarianStep{Text: "⚠ " + firstLine(e.Result), Visit: domain.LibrarianVisit{FailedStep: at}})
 		return
 	}

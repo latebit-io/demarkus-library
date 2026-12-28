@@ -78,6 +78,8 @@ func (p *evalPorts) Floor(context.Context) (domain.Floor, error) {
 	}}}, nil
 }
 
+func (p *evalPorts) WorldNames(context.Context) ([]string, error) { return []string{"ops"}, nil }
+
 func (p *evalPorts) NameIndex(context.Context, string) ([]domain.IndexEntry, error) {
 	p.record("find")
 	out := make([]domain.IndexEntry, 0, len(evalCorpus))

@@ -25,6 +25,8 @@ type fakePorts struct {
 	queries    []domain.CatalogQuery
 	versions   domain.RawDocument
 	worldMap   domain.WorldMap
+	worlds     []string
+	worldsErr  error
 }
 
 func newFakePorts() *fakePorts {
@@ -123,6 +125,7 @@ func (f *fakePorts) WorldMap(context.Context, string) (domain.WorldMap, error) {
 func (f *fakePorts) WorldMapCached(context.Context, string) (domain.WorldMap, error) {
 	return f.worldMap, nil
 }
+func (f *fakePorts) WorldNames(context.Context) ([]string, error) { return f.worlds, f.worldsErr }
 
 // Catalog
 

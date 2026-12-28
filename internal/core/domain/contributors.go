@@ -2,7 +2,6 @@ package domain
 
 import (
 	"iter"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -30,8 +29,8 @@ func ListedEditions(body, path string) iter.Seq[ListedEdition] {
 				continue
 			}
 			href, tail, ok := strings.Cut(rest, ")")
-			target, err := url.PathUnescape(href)
-			if !ok || err != nil || target != path+"/v"+strconv.Itoa(n) {
+			target := UnescapePath(href)
+			if !ok || target != path+"/v"+strconv.Itoa(n) {
 				continue
 			}
 			if !yield(ListedEdition{Path: target, Version: n, Stamp: strings.TrimPrefix(tail, " - ")}) {

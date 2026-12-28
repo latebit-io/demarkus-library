@@ -100,7 +100,7 @@ func writeHits(b *strings.Builder, hits []domain.CatalogHit) []domain.Ref {
 	for i := range hits {
 		hit := &hits[i]
 		refs[i] = hit.Ref
-		fmt.Fprintf(b, "mark://%s%s", hit.World, hit.Path)
+		b.WriteString(domain.MarkURL(hit.World, hit.Path))
 		if hit.Anchor != "" {
 			b.WriteString("#" + hit.Anchor)
 		}
