@@ -345,7 +345,10 @@ type mcpTestServer struct {
 	failNext   int  // answer the next tools/call with this HTTP status
 	loseNext   bool // run the next tools/call, then drop its answer
 	appends    int
+	hold       *heldCalls // parks every tools/call when set
 }
+
+type heldCalls struct{ arrived, release chan struct{} }
 
 func newMCPTestServer(t *testing.T) *mcpTestServer {
 	t.Helper()
@@ -376,7 +379,12 @@ func newMCPTestServer(t *testing.T) *mcpTestServer {
 		if lose {
 			m.loseNext = false
 		}
+		hold := m.hold
 		m.mu.Unlock()
+		if hold != nil && toolCall {
+			hold.arrived <- struct{}{}
+			<-hold.release
+		}
 		if lose {
 			streamable.ServeHTTP(httptest.NewRecorder(), r)
 			panic(http.ErrAbortHandler)
@@ -563,6 +571,58 @@ func TestEndToEndTimedOutWriteIsUnconfirmed(t *testing.T) {
 	srv.mu.Unlock()
 	if !errors.Is(err, domain.ErrOutcomeUnknown) {
 		t.Errorf("err = %v, want ErrOutcomeUnknown", err)
+	}
+}
+
+// A reader's calls share one session, so a call its own caller ends must
+// leave it to the others.
+func TestEndToEndCallEndedByItsCallerKeepsTheSession(t *testing.T) {
+	tests := []struct {
+		name  string
+		limit func(context.Context) (context.Context, context.CancelFunc)
+		end   bool // cancel once the call is running
+		want  error
+	}{
+		{name: "cancelled", limit: context.WithCancel, end: true, want: context.Canceled},
+		{name: "over the caller's budget", limit: func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(ctx, 100*time.Millisecond)
+		}, want: context.DeadlineExceeded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := newMCPTestServer(t)
+			g, ctx := srv.warmGateway(t)
+			hold := &heldCalls{arrived: make(chan struct{}), release: make(chan struct{})}
+			srv.mu.Lock()
+			srv.hold = hold
+			srv.mu.Unlock()
+
+			saved := make(chan error, 1)
+			go func() {
+				_, err := g.Append(ctx, "soul", "/log.md", "more")
+				saved <- err
+			}()
+			<-hold.arrived
+			limited, cancel := tt.limit(ctx)
+			defer cancel()
+			go func() {
+				<-hold.arrived
+				if tt.end {
+					cancel()
+				}
+			}()
+			if _, err := g.Fetch(limited, "soul", "/index.md"); !errors.Is(err, tt.want) {
+				t.Errorf("ended Fetch = %v, want %v", err, tt.want)
+			}
+			close(hold.release)
+
+			if err := <-saved; err != nil {
+				t.Errorf("save running beside the ended call = %v, want it untouched", err)
+			}
+			if n := srv.handshakeCount(); n != 1 {
+				t.Errorf("handshake count = %d, want 1 (session kept)", n)
+			}
+		})
 	}
 }
 

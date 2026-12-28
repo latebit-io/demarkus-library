@@ -564,7 +564,7 @@ const (
 // callTool resends once, never a write that may have run.
 func (m *mcpCaller) callTool(ctx context.Context, token, tool string, args map[string]any) (text string, isToolError bool, err error) {
 	entry := m.entryFor(token, bearer.ExpiryFromContext(ctx), port.ReaderKey(ctx))
-	ctx, cancel := context.WithTimeout(ctx, DefaultTimeout)
+	callCtx, cancel := context.WithTimeout(ctx, DefaultTimeout)
 	defer cancel()
 
 	callReq := mcp.CallToolRequest{}
@@ -573,13 +573,13 @@ func (m *mcpCaller) callTool(ctx context.Context, token, tool string, args map[s
 
 	var lastErr error
 	for range 2 {
-		c, err := m.connOf(ctx, entry, token)
+		c, err := m.connOf(callCtx, entry, token)
 		if err != nil {
 			// Initialize failed against a fresh session — nothing to
 			// retry; the broker's answer would not change.
 			return "", false, fmt.Errorf("initialize mcp session: %w", err)
 		}
-		res, err := c.client.CallTool(ctx, callReq)
+		res, err := c.client.CallTool(callCtx, callReq)
 		if err == nil {
 			var sb strings.Builder
 			for _, content := range res.Content {
@@ -593,12 +593,16 @@ func (m *mcpCaller) callTool(ctx context.Context, token, tool string, args map[s
 			// The broker answered on a live session: a rebuild would hear the same.
 			return "", false, fmt.Errorf("call %s: %w", tool, err)
 		}
-		m.invalidate(entry, c)
+		// A call its caller ended says nothing about the session, and closing
+		// it would fail the reader's other calls and watches.
+		if ctx.Err() == nil {
+			m.invalidate(entry, c)
+		}
 		lastErr = fmt.Errorf("call %s: %w", tool, err)
 		if class, _ := toolvocab.ClassOf(tool); class.Write && !neverRan(err) {
 			return "", false, fmt.Errorf("%w: %w", domain.ErrOutcomeUnknown, lastErr)
 		}
-		if ctx.Err() != nil || isUnauthorized(err) {
+		if callCtx.Err() != nil || isUnauthorized(err) {
 			// Cancelled, or the bearer itself was rejected — a rebuild
 			// would re-fail at initialize with the same answer.
 			break
