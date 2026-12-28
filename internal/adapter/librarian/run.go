@@ -27,6 +27,11 @@ type run struct {
 	grace    time.Duration
 	cancel   context.CancelCauseFunc // ends the run; set before the run is published
 
+	// The translator's alone: the latest message settled, as the model wrote
+	// it, and the bytes of thinking kept from the reader so far.
+	settled string
+	hidden  int
+
 	mu      sync.Mutex
 	steps   []domain.LibrarianStep
 	results map[string][]domain.Ref // tool call ID → addresses awaiting ToolEnd
@@ -138,16 +143,34 @@ func (r *run) publish(ev domain.LibrarianEvent) {
 	r.changedLocked()
 }
 
-// completeMessage ends the message in progress: content, when non-empty, is
-// its authoritative text and is logged as an answer.
+const thinkOpen, thinkClose = "<think>", "</think>"
+
+// answerText is message without the block of thinking some models put in
+// front of their answer: "" while that is all there is, even part of its tag.
+func answerText(message string) string {
+	text := strings.TrimSpace(message)
+	if !strings.HasPrefix(text, thinkOpen) && !strings.HasPrefix(thinkOpen, text) {
+		return message
+	}
+	_, answer, _ := strings.Cut(text, thinkClose)
+	return strings.TrimSpace(answer)
+}
+
+// completeMessage ends the message in progress: content is its authoritative
+// text, logged as an answer when it says anything to the reader.
 func (r *run) completeMessage(content string) {
+	answer := answerText(content)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if content == "" && r.message.Len() == 0 {
+	r.hidden += len(content) - len(answer)
+	if content != "" {
+		r.settled = content
+	}
+	if answer == "" && r.message.Len() == 0 {
 		return // nothing streamed, nothing to settle
 	}
-	if content != "" {
-		r.log = append(r.log, domain.LibrarianEvent{Kind: domain.LibrarianAnswer, Text: content})
+	if answer != "" {
+		r.log = append(r.log, domain.LibrarianEvent{Kind: domain.LibrarianAnswer, Text: answer})
 	}
 	r.message.Reset()
 	r.messages++
@@ -208,7 +231,7 @@ func (r *run) subscribe(ctx context.Context) <-chan domain.LibrarianEvent {
 			if messages != r.messages {
 				messages, offset = r.messages, 0
 			}
-			if text := r.message.String(); len(text) > offset {
+			if text := answerText(r.message.String()); len(text) > offset {
 				batch = append(batch, domain.LibrarianEvent{Kind: domain.LibrarianToken, Text: text[offset:]})
 				offset = len(text)
 			}
@@ -303,14 +326,15 @@ func (l *Librarian) translate(conv *conversation, current *run) {
 		case nibevent.Error:
 			current.publish(domain.LibrarianEvent{Kind: domain.LibrarianError, Text: e.Err})
 		case nibevent.AgentEnd:
-			// FinalText is the answer, or what had streamed of it when the
-			// run broke off; cloned so it does not pin nib's builder.
-			answer := strings.Clone(e.FinalText)
-			// A turn that broke off got no MessageEnd: settle its text here,
-			// or subscriptions keep only the droppable tokens of it.
-			if answer != current.lastAnswer() {
-				current.completeMessage(answer)
+			// FinalText is the latest message with text. One that broke off
+			// got no MessageEnd: settle it here, or subscriptions keep only
+			// the droppable tokens of it.
+			if e.FinalText != current.settled {
+				current.completeMessage(e.FinalText)
 			}
+			// What the reader was last shown, so a reload shows the same;
+			// cloned so it does not pin nib's builder.
+			answer := strings.Clone(current.lastAnswer())
 			outcome, note := endOutcome(e)
 			if note != "" {
 				current.notice(note)
@@ -328,6 +352,7 @@ func (l *Librarian) translate(conv *conversation, current *run) {
 			l.cfg.Logger.Info("librarian ask",
 				"conversation", conversationTag(conv.key), "outcome", outcome,
 				"turns", e.Usage.Turns, "tool_calls", e.Usage.ToolCalls, "failed_calls", path.failed,
+				"thinking_bytes", current.hidden,
 				"prompt_tokens", e.Usage.PromptTokens, "completion_tokens", e.Usage.CompletionTokens,
 				"cached_tokens", e.Usage.CachedTokens, "cache_write_tokens", e.Usage.CacheWriteTokens,
 				"duration_ms", l.now().Sub(current.started).Milliseconds())
